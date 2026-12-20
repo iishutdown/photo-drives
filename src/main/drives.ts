@@ -110,7 +110,17 @@ export async function detectDrives(): Promise<DetectedDrive[]> {
 export async function mountVolume(v: Volume): Promise<string> {
   if (v.mountpoint) return v.mountpoint;
   if (process.platform === 'win32') throw new Error('Assign a drive letter in Windows Disk Management.');
-  await run('udisksctl', ['mount', '-b', v.device, '--no-user-interaction']);
+  try {
+    await run('udisksctl', ['mount', '-b', v.device, '--no-user-interaction']);
+  } catch (e: any) {
+    const msg = String(e.stderr || e.message);
+    if (/ntfs/i.test(v.fsType) && /wrong fs type|bad superblock/i.test(msg)) {
+      throw new Error('This drive was unplugged without being ejected, so Linux won\'t open it until it is checked. ' +
+        'Start Windows, open a Command Prompt as administrator and run:  chkdsk X: /f  (X = the drive\'s letter). ' +
+        'Then plug it back in here.');
+    }
+    throw new Error('The drive could not be mounted: ' + msg.trim());
+  }
   const again = (await listVolumes()).find((x) => x.device === v.device);
   if (!again?.mountpoint) throw new Error('The drive could not be mounted.');
   return again.mountpoint;
