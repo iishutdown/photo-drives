@@ -2,3 +2,12 @@ node_modules/
 dist/
 release/
 *.log
+*.AppImage
+*.exe
+.env
+*.env
+secrets.bin
+secret.key
+scripts/local/
+*.sql
+*.sql.gz
