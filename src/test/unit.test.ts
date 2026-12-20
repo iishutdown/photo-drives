@@ -70,3 +70,15 @@ test('secret store: file fallback round-trips, keyring preferred when available'
   assert.equal(fs.readFileSync(path.join(dir, 'secrets.bin'))[0], 0x4b);
   assert.equal(s2.get('c'), '3');
 });
+
+test('easy passwords and tuning migration', async () => {
+  const st = await import('../main/store');
+  for (let i = 0; i < 50; i++) assert.ok(st.isEasyPassword(st.easyPassword()));
+  assert.ok(!st.isEasyPassword('aB3_xYz'));
+  process.env.PHOTO_DRIVES_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'pdt-'));
+  fs.writeFileSync(path.join(process.env.PHOTO_DRIVES_HOME, 'config.json'), JSON.stringify({ drives: {}, immichSettings: { trash: { days: 60 } }, stack: { gpu: true }, pins: {} }));
+  const c = st.loadConfig();
+  assert.equal(c.tuned, st.TUNING_VERSION);
+  assert.equal((c.immichSettings as any).trash.days, 60);           // user choices kept
+  assert.equal((c.immichSettings as any).job.smartSearch.concurrency, 8);
+});

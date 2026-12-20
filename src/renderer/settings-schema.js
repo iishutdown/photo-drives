@@ -10,6 +10,12 @@ window.SETTINGS_SCHEMA = [
     ],
   },
   {
+    title: 'Phones',
+    fields: [
+      { path: '@stack.phoneAlwaysOn', label: 'Keep phone access on while Photo Drives is open', hint: 'Needed for automatic backup from the Immich phone app. Phones on your Wi-Fi can reach the open drive whenever the app runs.', type: 'bool', required: true },
+    ],
+  },
+  {
     title: 'Jobs — how many run at the same time',
     hint: 'Higher is faster but uses more of the computer. Your Ryzen 9 has 32 threads.',
     fields: [

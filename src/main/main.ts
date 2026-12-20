@@ -76,8 +76,13 @@ app.whenReady().then(() => {
   watcher.start();
 
   handle('drives:list', () => lib.cards());
-  handle('drives:open', (fsUuid: string) => lib.openDrive(fsUuid));
-  handle('drives:setup', (fsUuid: string, name: string, profile: string) => lib.setupDrive(fsUuid, name, profile));
+  const autoPhone = async (driveId: string) => {
+    const d = lib.cfg.drives[driveId];
+    if (lib.cfg.stack.phoneAlwaysOn && d && !phone.active) await phone.start(driveId, d.port).catch((e) => console.error('phone share', e));
+    win?.webContents.send('phone-state', phone.active);
+  };
+  handle('drives:open', async (fsUuid: string) => { const k = await lib.openDrive(fsUuid); await autoPhone(k.id); return k; });
+  handle('drives:setup', async (fsUuid: string, name: string, profile: string) => { const k = await lib.setupDrive(fsUuid, name, profile); await autoPhone(k.id); return k; });
   handle('drives:close', async (id: string) => { closeView(); if (phone.driveId === id) await phone.stop(); await lib.closeDrive(id); });
   handle('drives:eject', async (fsUuid: string) => { closeView(); await phone.stop(); await lib.ejectDrive(fsUuid); });
 
@@ -93,6 +98,10 @@ app.whenReady().then(() => {
     return { url, qr, expires };
   });
   handle('phone:stop', () => phone.stop());
+  handle('phone:appLogin', async (driveId: string, userId: string) => {
+    if (phone.driveId !== driveId) throw new Error('Phone sharing is not on for this drive.');
+    return { server: `http://${phone.host}:${phone.port}`, ...(await lib.phoneAppLogin(driveId, userId)) };
+  });
   handle('phone:status', () => ({ active: phone.active, driveId: phone.driveId, host: phone.host, port: phone.port }));
   handle('drives:rename', (id: string, name: string) => lib.renameDrive(id, name));
 
@@ -115,7 +124,14 @@ app.whenReady().then(() => {
   handle('view:visible', (v: boolean) => { view?.setVisible(v); });
 
   handle('settings:get', () => lib.getSettings());
-  handle('settings:set', (immich: any, stack: any) => lib.setSettings(immich, stack));
+  handle('settings:set', async (immich: any, stack: any) => {
+    const r = await lib.setSettings(immich, stack);
+    if (stack.phoneAlwaysOn && !phone.active) {
+      const open = Object.values(lib.cfg.drives).find((d) => lib.isOpen(d.id));
+      if (open) await autoPhone(open.id);
+    }
+    return r;
+  });
   handle('settings:current', () => lib.currentImmichConfig());
 
   createWindow();

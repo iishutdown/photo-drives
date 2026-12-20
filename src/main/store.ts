@@ -30,7 +30,9 @@ export interface AppConfig {
   /** partial Immich system-config, deep-merged into each drive's config when it opens */
   immichSettings: Record<string, unknown>;
   /** stack-level options that are not part of Immich's system-config */
-  stack: { gpu: boolean };
+  stack: { gpu: boolean; phoneAlwaysOn?: boolean };
+  /** version of the built-in performance tuning already merged into immichSettings */
+  tuned?: number;
   /** optional app PINs, key `${driveId}/${userId}` */
   pins: Record<string, PinRecord>;
 }
@@ -47,14 +49,47 @@ const defaults = (): AppConfig => ({
 
 const configPath = () => path.join(dataRoot(), 'config.json');
 
+/**
+ * Tuned for this laptop (Ryzen 9 7945HX 16c/32t, 30 GB RAM, RTX 4070 8 GB) with photos on a
+ * USB 2.5" hard drive: CPU/GPU-heavy jobs run wide, disk-heavy jobs stay moderate so the
+ * USB link isn't saturated (it has dropped out under heavy load before).
+ * Only affects new items; nothing is re-processed automatically.
+ */
+export const TUNING_VERSION = 1;
+export const TUNED_SETTINGS = {
+  job: {
+    thumbnailGeneration: { concurrency: 8 }, metadataExtraction: { concurrency: 8 },
+    videoConversion: { concurrency: 3 }, smartSearch: { concurrency: 8 }, faceDetection: { concurrency: 6 },
+    library: { concurrency: 4 }, sidecar: { concurrency: 8 }, search: { concurrency: 8 },
+    migration: { concurrency: 4 }, backgroundTask: { concurrency: 8 }, ocr: { concurrency: 4 },
+  },
+  machineLearning: { enabled: true },
+  ffmpeg: {
+    accel: 'nvenc', accelDecode: true, targetVideoCodec: 'h264', acceptedVideoCodecs: ['h264', 'hevc'],
+    targetResolution: '1080', crf: 23, preset: 'slow', transcode: 'required', maxBitrate: '0', twoPass: false,
+  },
+  image: {
+    thumbnail: { format: 'webp', size: 360, quality: 85 },
+    preview: { format: 'jpeg', size: 2160, quality: 90 },
+    fullsize: { enabled: true, format: 'jpeg', quality: 90 },
+  },
+};
+
 export function loadConfig(): AppConfig {
+  let cfg: AppConfig;
   try {
     const raw = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
     const d = defaults();
-    return { ...d, ...raw, stack: { ...d.stack, ...(raw.stack || {}) } };
+    cfg = { ...d, ...raw, stack: { ...d.stack, ...(raw.stack || {}) } };
   } catch {
-    return defaults();
+    cfg = defaults();
   }
+  if ((cfg.tuned || 0) < TUNING_VERSION) {
+    cfg.immichSettings = deepMerge(cfg.immichSettings, TUNED_SETTINGS);
+    cfg.tuned = TUNING_VERSION;
+    try { saveConfig(cfg); } catch { /* read-only run */ }
+  }
+  return cfg;
 }
 
 export function saveConfig(cfg: AppConfig): void {
@@ -85,6 +120,14 @@ export function checkPin(pin: string, rec: PinRecord): boolean {
 }
 
 export const randomSecret = (bytes = 24) => crypto.randomBytes(bytes).toString('base64url');
+
+/** Easy to type on a phone: four short words and three digits, e.g. "tiger-lamp-ocean-rope-427" (~43 bits). */
+export function easyPassword(): string {
+  const { WORDS } = require('./words') as { WORDS: string[] };
+  const w = Array.from({ length: 4 }, () => WORDS[crypto.randomInt(WORDS.length)]);
+  return `${w.join('-')}-${String(crypto.randomInt(1000)).padStart(3, '0')}`;
+}
+export const isEasyPassword = (p: string) => /^[a-z]+(-[a-z]+){3}-\d{3}$/.test(p);
 
 // ---------- deep merge used for settings ----------
 export function isPlainObject(v: unknown): v is Record<string, unknown> {

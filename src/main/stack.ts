@@ -53,6 +53,9 @@ services:
     image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION}${opts.gpu ? '-cuda' : ''}
     environment:
       TZ: \${TZ}
+      MACHINE_LEARNING_MODEL_TTL: "0"        # keep AI models loaded (plenty of RAM/VRAM)
+      MACHINE_LEARNING_WORKERS: "1"
+      MACHINE_LEARNING_REQUEST_THREADS: "16"
     volumes:
       - model-cache:/cache
     restart: "no"${gpuBlock('gpu')}

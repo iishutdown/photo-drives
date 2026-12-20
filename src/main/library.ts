@@ -8,7 +8,7 @@ import { DriveStack } from './stack';
 import { ImmichApi, ImmichUser } from './immich';
 import { SecretStore } from './secrets';
 import {
-  AppConfig, KnownDrive, checkPin, deepMerge, hashPin, loadConfig, nextFreePort, randomSecret, saveConfig,
+  AppConfig, KnownDrive, checkPin, deepMerge, easyPassword, hashPin, isEasyPassword, loadConfig, nextFreePort, randomSecret, saveConfig,
 } from './store';
 
 export type DriveStatus = 'idle' | 'starting' | 'open' | 'stopping' | 'error';
@@ -153,6 +153,8 @@ export class Library extends EventEmitter {
     this.status.delete(fsUuid);
   }
 
+  isOpen(driveId: string) { return this.stacks.has(driveId); }
+
   async closeAll() { await Promise.all([...this.stacks.keys()].map((id) => this.closeDrive(id).catch(() => undefined))); }
 
   renameDrive(driveId: string, name: string) {
@@ -292,10 +294,28 @@ export class Library extends EventEmitter {
     return { url: stack.api.baseUrl, token: (api as any).token };
   }
 
+  /** Login for the official Immich phone app: gives the profile an easy-to-type password (once). */
+  async phoneAppLogin(driveId: string, userId: string): Promise<{ email: string; password: string }> {
+    const stack = this.stackFor(driveId);
+    const admin = await this.adminApi(stack);
+    const user = (await admin.listUsers()).find((u) => u.id === userId);
+    if (!user) throw new Error('Profile not found.');
+    const key = `${driveId}/${userId}`;
+    let pw = this.secrets.get(key);
+    if (!pw || !isEasyPassword(pw)) {
+      pw = easyPassword();
+      await admin.updateUser(userId, { password: pw, shouldChangePassword: false });
+      this.secrets.set(key, pw);
+      const a = this.admin(driveId);
+      if (a && a.email === user.email) this.secrets.set(`${driveId}/admin`, JSON.stringify({ email: a.email, password: pw }));
+    }
+    return { email: user.email, password: pw };
+  }
+
   // ---------------- global settings ----------------
   getSettings() { return { immich: this.cfg.immichSettings, stack: this.cfg.stack }; }
 
-  async setSettings(immich: Record<string, unknown>, stack: { gpu: boolean }) {
+  async setSettings(immich: Record<string, unknown>, stack: { gpu: boolean; phoneAlwaysOn?: boolean }) {
     const gpuChanged = stack.gpu !== this.cfg.stack.gpu;
     this.cfg.immichSettings = immich; this.cfg.stack = stack; saveConfig(this.cfg);
     const results: string[] = [];

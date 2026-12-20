@@ -11,6 +11,8 @@ function setPhoneButtons(on) {
   if (state.screen === 'profiles') renderProfiles();
 }
 
+pd.on('phone-state', (on) => setPhoneButtons(!!on));
+
 async function connectPhone(preselect) {
   if (!state.drive) return toast('Open a drive first.');
   let info;
@@ -52,12 +54,36 @@ async function connectPhone(preselect) {
           h('li', {}, 'The phone must be on the same Wi-Fi as this computer.'),
           h('li', {}, 'In the phone browser, use "Add to Home screen" to get an Immich icon for next time.'),
           h('li', {}, 'Phones stay signed in, but only work while this drive is open here with sharing on.'),
-          h('li', {}, 'Automatic background backup needs the official Immich app (can be set up later).')),
+          h('li', {}, 'For automatic background backup, use the official Immich app: tap "Show login for the Immich app" below.')),
         h('div', { class: 'qr-url' }, link.url),
+        appSection(),
         h('div', { class: 'actions' },
           h('button', { class: 'danger', onclick: stop }, 'Stop sharing'),
           h('button', { onclick: render }, 'New code'),
           h('button', { class: 'primary', onclick: close }, 'Done')));
+    };
+    // login details for the official Immich phone app (backs up in the background)
+    const appSection = () => {
+      const box = h('div', { class: 'app-login' });
+      const show = h('button', { onclick: async () => {
+        show.disabled = true;
+        try {
+          const l = await pd.call('phone:appLogin', state.drive.id, chosen.id);
+          const pw = h('code', {}, '••••••••••••');
+          let visible = false;
+          const copy = (v) => h('button', { class: 'ghost small', onclick: () => { navigator.clipboard.writeText(v); toast('Copied'); } }, 'Copy');
+          box.replaceChildren(
+            h('div', { class: 'muted', style: 'font-size:13px' }, 'In the Immich app on the phone, enter:'),
+            h('div', { class: 'kv' }, h('span', {}, 'Server URL'), h('code', {}, l.server), copy(l.server)),
+            h('div', { class: 'kv' }, h('span', {}, 'Email'), h('code', {}, l.email), copy(l.email)),
+            h('div', { class: 'kv' }, h('span', {}, 'Password'), pw,
+              h('button', { class: 'ghost small', onclick: (e) => { visible = !visible; pw.textContent = visible ? l.password : '••••••••••••'; e.target.textContent = visible ? 'Hide' : 'Show'; } }, 'Show'),
+              copy(l.password)),
+            h('div', { class: 'muted', style: 'font-size:12px' }, 'For background backup, turn on "Keep phone access on" in Settings.'));
+        } catch (e) { show.disabled = false; toast(e.message, 8000); }
+      } }, 'Show login for the Immich app');
+      box.append(show);
+      return box;
     };
     const stop = async () => { await pd.call('phone:stop'); setPhoneButtons(false); close(); toast('Phone sharing is off. Phones can\'t reach this computer now.'); };
     render();
