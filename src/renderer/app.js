@@ -34,7 +34,8 @@ function toast(msg, ms = 4000) {
 function modal(build) {
   const m = document.getElementById('modal'), body = document.getElementById('modal-body');
   body.replaceChildren(); m.classList.remove('hidden');
-  const close = () => m.classList.add('hidden');
+  if (state.screen === 'viewer') pd.call('view:visible', false);
+  const close = () => { m.classList.add('hidden'); if (state.screen === 'viewer') pd.call('view:visible', true); if (body.onclose) body.onclose(); };
   build(body, close);
   const first = body.querySelector('input'); if (first) setTimeout(() => first.focus(), 30);
   m.onclick = (e) => { if (e.target === m) close(); };
@@ -145,6 +146,7 @@ function renderProfiles() {
       h('div', { class: 'muted' }, state.drive.name),
       h('div', { class: 'spacer' }),
       h('button', { class: 'ghost', onclick: renameDrive }, 'Rename drive'),
+      h('button', { class: 'phone-btn' + (window.phoneSharingOn ? ' on' : ''), onclick: () => connectPhone(null) }, window.phoneSharingOn ? '📱 Phone sharing on' : '📱 Connect your phone'),
       h('button', { onclick: renderSettings }, '⚙  Settings')),
     h('div', { class: 'who' },
       h('h1', {}, state.editing ? 'Edit profiles' : 'Who\'s looking?'),
@@ -235,6 +237,7 @@ function leaveViewer() {
   if (state.drive) loadProfiles(); else renderHome();
 }
 document.getElementById('vb-back').onclick = leaveViewer;
+document.getElementById('vb-phone').onclick = () => connectPhone(state.current);
 
 // ---------- settings ----------
 const getPath = (o, p) => p.split('.').reduce((a, k) => (a && typeof a === 'object' ? a[k] : undefined), o);
@@ -299,6 +302,7 @@ async function renderSettings() {
 // ---------- events ----------
 pd.on('drives', (cards) => { state.drives = cards; if (state.screen === 'home') renderHome(); });
 pd.on('drive-lost', (id) => {
+  if (window.phoneSharingOn) setPhoneButtons(false);
   if (state.drive && state.drive.id === id) {
     document.getElementById('viewerbar').classList.add('hidden');
     state.drive = null; toast('The drive was unplugged.'); renderHome();

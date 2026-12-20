@@ -3,6 +3,8 @@ import * as path from 'node:path';
 import { DriveWatcher } from './drives';
 import { Library } from './library';
 import { SecretStore } from './secrets';
+import { PhoneShare } from './phone';
+import * as QRCode from 'qrcode';
 
 // Use the desktop keyring (GNOME Keyring / KWallet) for the app's passwords even when
 // Electron can't tell the desktop from the environment (e.g. started from a launcher).
@@ -15,6 +17,7 @@ const TOPBAR = 52;
 let win: BrowserWindow | null = null;
 let view: WebContentsView | null = null;
 let lib: Library;
+let phone: PhoneShare;
 
 function layoutView() {
   if (!win || !view) return;
@@ -68,14 +71,29 @@ app.whenReady().then(() => {
   const watcher = new DriveWatcher();
   lib = new Library(watcher, new SecretStore(safeStorage));
   lib.on('drives', (cards) => win?.webContents.send('drives', cards));
-  lib.on('drive-lost', (id) => { closeView(); win?.webContents.send('drive-lost', id); });
+  phone = new PhoneShare({ login: async (d, u, pin) => (await lib.openProfile(d, u, pin)).token });
+  lib.on('drive-lost', (id) => { closeView(); if (phone.driveId === id) phone.stop(); win?.webContents.send('drive-lost', id); });
   watcher.start();
 
   handle('drives:list', () => lib.cards());
   handle('drives:open', (fsUuid: string) => lib.openDrive(fsUuid));
   handle('drives:setup', (fsUuid: string, name: string, profile: string) => lib.setupDrive(fsUuid, name, profile));
-  handle('drives:close', async (id: string) => { closeView(); await lib.closeDrive(id); });
-  handle('drives:eject', async (fsUuid: string) => { closeView(); await lib.ejectDrive(fsUuid); });
+  handle('drives:close', async (id: string) => { closeView(); if (phone.driveId === id) await phone.stop(); await lib.closeDrive(id); });
+  handle('drives:eject', async (fsUuid: string) => { closeView(); await phone.stop(); await lib.ejectDrive(fsUuid); });
+
+  handle('phone:start', async (driveId: string) => {
+    const d = lib.cfg.drives[driveId]; if (!d) throw new Error('Unknown drive.');
+    await phone.start(driveId, d.port);
+    return { host: phone.host, port: phone.port };
+  });
+  handle('phone:link', async (driveId: string, userId: string, name: string) => {
+    if (phone.driveId !== driveId) throw new Error('Phone sharing is not on for this drive.');
+    const { url, expires } = phone.createLink(userId, name, !!lib.cfg.pins[`${driveId}/${userId}`]);
+    const qr = await QRCode.toDataURL(url, { margin: 1, width: 320, color: { dark: '#000000', light: '#ffffff' } });
+    return { url, qr, expires };
+  });
+  handle('phone:stop', () => phone.stop());
+  handle('phone:status', () => ({ active: phone.active, driveId: phone.driveId, host: phone.host, port: phone.port }));
   handle('drives:rename', (id: string, name: string) => lib.renameDrive(id, name));
 
   handle('profiles:list', (driveId: string) => lib.profiles(driveId));
@@ -94,6 +112,7 @@ app.whenReady().then(() => {
     await showImmich(d, u, url, token);
   });
   handle('view:close', () => closeView());
+  handle('view:visible', (v: boolean) => { view?.setVisible(v); });
 
   handle('settings:get', () => lib.getSettings());
   handle('settings:set', (immich: any, stack: any) => lib.setSettings(immich, stack));
@@ -107,6 +126,6 @@ app.on('before-quit', (e) => {
   if (quitting) return;
   e.preventDefault(); quitting = true;
   closeView();
-  lib.closeAll().finally(() => app.exit(0));
+  Promise.resolve(phone?.stop()).then(() => lib.closeAll()).finally(() => app.exit(0));
 });
 app.on('window-all-closed', () => app.quit());

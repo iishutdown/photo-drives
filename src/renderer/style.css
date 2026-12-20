@@ -92,3 +92,15 @@ h2 { font-size: 18px; margin: 32px 0 12px; }
 .c-primary { background: #4250af; } .c-pink { background: #de7fb3; } .c-red { background: #96020f; }
 .c-yellow { background: #bd9b0b; } .c-blue { background: #1e88e5; } .c-green { background: #3a9d4b; }
 .c-purple { background: #7e57c2; } .c-orange { background: #e2711d; } .c-gray { background: #6b6b77; } .c-amber { background: #c58b00; }
+
+/* connect your phone */
+.phone-btn { background: var(--primary-strong); color: #fff; font-weight: 600; }
+.phone-btn.on { background: #1f6b45; }
+.qr { background: #fff; border-radius: 16px; padding: 12px; width: 300px; height: 300px; margin: 6px auto; display: block; }
+.qr-url { font-family: ui-monospace, monospace; font-size: 12.5px; color: var(--muted); text-align: center; word-break: break-all; }
+.mini-tiles { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.mini-tile { display: flex; flex-direction: column; align-items: center; gap: 6px; background: none; padding: 6px; border-radius: 14px; border: 2px solid transparent; width: 92px; }
+.mini-tile.sel { border-color: var(--primary); }
+.mini-tile .avatar { width: 64px; height: 64px; font-size: 26px; border-radius: 14px; }
+.mini-tile span { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 86px; }
+.tips { font-size: 12.5px; color: var(--muted); line-height: 1.5; margin: 0; padding-left: 18px; }

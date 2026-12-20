@@ -1,0 +1,65 @@
+/* global pd, h, modal, state, avatarEl, toast, renderProfiles */
+'use strict';
+// "Connect your phone": turns on sharing on the home network and shows a one-time QR code.
+window.phoneSharingOn = false;
+
+function setPhoneButtons(on) {
+  window.phoneSharingOn = on;
+  const vb = document.getElementById('vb-phone');
+  vb.classList.toggle('on', on);
+  vb.textContent = on ? '📱 Phone sharing on' : '📱 Connect your phone';
+  if (state.screen === 'profiles') renderProfiles();
+}
+
+async function connectPhone(preselect) {
+  if (!state.drive) return toast('Open a drive first.');
+  let info;
+  try { info = await pd.call('phone:start', state.drive.id); setPhoneButtons(true); }
+  catch (e) { return toast(e.message, 8000); }
+  const profiles = state.profiles.length ? state.profiles : await pd.call('profiles:list', state.drive.id);
+  let chosen = preselect ? profiles.find((p) => p.id === preselect.id) : (profiles.length === 1 ? profiles[0] : null);
+
+  modal((b, close) => {
+    let timer = null;
+    b.onclose = () => clearInterval(timer);
+    const render = async () => {
+      clearInterval(timer);
+      b.replaceChildren(h('h3', {}, '📱 Connect your phone'));
+      if (!chosen) {
+        b.append(h('p', { class: 'muted', style: 'margin:0' }, 'Whose photos will this phone open?'),
+          h('div', { class: 'mini-tiles' }, ...profiles.map((p) =>
+            h('button', { class: 'mini-tile', onclick: () => { chosen = p; render(); } }, avatarEl(p), h('span', {}, p.name)))),
+          h('div', { class: 'actions' }, h('button', { class: 'danger', onclick: stop }, 'Stop sharing'), h('button', { onclick: close }, 'Close')));
+        return;
+      }
+      let link;
+      try { link = await pd.call('phone:link', state.drive.id, chosen.id, chosen.name); }
+      catch (e) { b.append(h('div', { class: 'err' }, e.message)); return; }
+      const left = h('span', {});
+      const tick = () => {
+        const s = Math.max(0, Math.round((link.expires - Date.now()) / 1000));
+        left.textContent = s ? `Code works once, for ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'Code expired';
+        if (!s) { clearInterval(timer); render(); }
+      };
+      timer = setInterval(tick, 1000); tick();
+      b.append(
+        h('div', { class: 'row', style: 'justify-content:center' }, avatarEl(chosen, 'mini'), h('b', {}, chosen.name),
+          profiles.length > 1 ? h('button', { class: 'ghost', onclick: () => { chosen = null; render(); } }, 'change') : null),
+        h('img', { class: 'qr', src: link.qr, alt: 'QR code' }),
+        h('div', { class: 'muted', style: 'text-align:center;font-size:13px' }, left),
+        h('p', { style: 'margin:0;text-align:center' }, 'Scan with your phone\'s camera. It opens Immich, already signed in. Tap ', h('b', {}, 'Upload'), ' to send photos.'),
+        h('ul', { class: 'tips' },
+          h('li', {}, 'The phone must be on the same Wi-Fi as this computer.'),
+          h('li', {}, 'In the phone browser, use "Add to Home screen" to get an Immich icon for next time.'),
+          h('li', {}, 'Phones stay signed in, but only work while this drive is open here with sharing on.'),
+          h('li', {}, 'Automatic background backup needs the official Immich app (can be set up later).')),
+        h('div', { class: 'qr-url' }, link.url),
+        h('div', { class: 'actions' },
+          h('button', { class: 'danger', onclick: stop }, 'Stop sharing'),
+          h('button', { onclick: render }, 'New code'),
+          h('button', { class: 'primary', onclick: close }, 'Done')));
+    };
+    const stop = async () => { await pd.call('phone:stop'); setPhoneButtons(false); close(); toast('Phone sharing is off. Phones can\'t reach this computer now.'); };
+    render();
+  });
+}
