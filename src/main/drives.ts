@@ -126,16 +126,44 @@ export async function mountVolume(v: Volume): Promise<string> {
   return again.mountpoint;
 }
 
+const UD = 'org.freedesktop.UDisks2';
+/** Calls a UDisks2 method over D-Bus, letting the desktop show its password prompt if one is needed
+ *  (udisksctl can't: run from an app it has no terminal for its own prompt). */
+function udisks(objectPath: string, iface: string, method: string) {
+  return run('gdbus', ['call', '--system', '--timeout', '120', '--dest', UD, '--object-path', objectPath,
+    '--method', `${UD}.${iface}.${method}`, "{'auth.no_user_interaction': <false>}"]);
+}
+
+/** True when the drive is mounted by a permanent /etc/fstab entry (only root can unmount those). */
+export function inFstab(mountpoint: string): boolean {
+  try { return fs.readFileSync('/etc/fstab', 'utf8').split('\n').some((l) => !l.trim().startsWith('#') && l.split(/\s+/)[1] === mountpoint); }
+  catch { return false; }
+}
+
 /** Unmounts and powers off (safe to unplug). Fails if something still uses the drive. */
 export async function ejectVolume(v: Volume): Promise<void> {
   if (process.platform === 'win32') return; // Windows: user uses "Safely remove"
+  const block = `/org/freedesktop/UDisks2/block_devices/${path.basename(v.device)}`;
   if (v.mountpoint) {
-    // fstab mounts (like /mnt/photos) cannot be unmounted without root: leave them, just report
-    try { await run('udisksctl', ['unmount', '-b', v.device, '--no-user-interaction']); }
-    catch (e: any) { throw new Error('Could not unmount the drive: ' + (e.stderr || e.message)); }
+    try { await udisks(block, 'Filesystem', 'Unmount'); }
+    catch (e: any) {
+      const msg = String(e.stderr || e.message);
+      if (/NotAuthorized|not authorized/i.test(msg)) {
+        throw new Error(inFstab(v.mountpoint)
+          ? `This drive is set to always mount at ${v.mountpoint} (a system setting), so ejecting it needs your password. ` +
+            'Enter it when asked, or use "Power Off" in the Files app. To make Eject work without a password, ' +
+            'run the "let the app manage this drive" script once.'
+          : 'Ejecting was cancelled or not allowed.');
+      }
+      if (/busy|target is busy/i.test(msg)) throw new Error('Something is still using the drive (maybe a Files window or a terminal open on it). Close it and try again.');
+      throw new Error('Could not unmount the drive: ' + msg.replace(/^.*GDBus\.Error:[\w.]+:\s*/s, '').trim());
+    }
   }
-  const disk = v.device.replace(/p?\d+$/, '');
-  await run('udisksctl', ['power-off', '-b', disk, '--no-user-interaction']).catch(() => undefined);
+  // power off the whole disk so it is safe to unplug
+  const info = await run('gdbus', ['call', '--system', '--dest', UD, '--object-path', block, '--method',
+    'org.freedesktop.DBus.Properties.Get', `${UD}.Block`, 'Drive']).then((r) => r.stdout).catch(() => '');
+  const drive = /objectpath '([^']+)'/.exec(info)?.[1];
+  if (drive && drive !== '/') await udisks(drive, 'Drive', 'PowerOff').catch(() => undefined);
 }
 
 /** Emits 'change' with the new list whenever drives are plugged, unplugged, mounted or unmounted. */
