@@ -33,7 +33,7 @@
         "AppImage"
       ],
       "category": "Graphics",
-      "icon": "assets/icon.png",
+      "icon": "assets/icons",
       "syncDesktopName": true,
       "executableName": "photo-drives"
     },
