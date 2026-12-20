@@ -149,6 +149,7 @@ export class DriveStack {
     onStatus('Starting Immich…');
     await this.c(['up', '-d', '--remove-orphans']);
     await this.waitReady(onStatus);
+    this.startWatchdog(() => console.warn('restarted the AI container (it was unhealthy)'));
     return { gpu };
   }
 
@@ -163,7 +164,21 @@ export class DriveStack {
     throw new Error('Immich did not start in time.\n' + logs.slice(-1500));
   }
 
-  async stop() { await this.c(['stop', '-t', '30'], 120_000); }
+  private watchdog: NodeJS.Timeout | null = null;
+
+  /** The AI container has been seen hanging at startup; restart it if Docker reports it unhealthy twice in a row. */
+  startWatchdog(onRestart: () => void = () => undefined) {
+    this.stopWatchdog();
+    let bad = 0;
+    this.watchdog = setInterval(async () => {
+      const status = (await docker(['inspect', '--format', '{{.State.Health.Status}}', `${this.project}-immich-machine-learning-1`]).catch(() => '')).trim();
+      bad = status === 'unhealthy' ? bad + 1 : 0;
+      if (bad >= 2) { bad = 0; await this.c(['restart', '-t', '10', 'immich-machine-learning']).catch(() => undefined); onRestart(); }
+    }, 60_000);
+  }
+  stopWatchdog() { if (this.watchdog) clearInterval(this.watchdog); this.watchdog = null; }
+
+  async stop() { this.stopWatchdog(); await this.c(['stop', '-t', '30'], 120_000); }
   async down() { await this.c(['down', '-t', '30'], 120_000); }
   async isRunning() { return (await this.c(['ps', '-q', 'immich-server']).catch(() => '')).trim().length > 0; }
 

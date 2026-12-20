@@ -61,6 +61,7 @@ export class Library extends EventEmitter {
       const still = list.find((d) => d.mountpoint === stack.mountpoint && this.knownFor(d)?.id === id);
       if (!still) {
         this.stacks.delete(id);
+        stack.stopWatchdog();
         stack.stop().catch(() => undefined);
         this.emit('drive-lost', id);
       }
