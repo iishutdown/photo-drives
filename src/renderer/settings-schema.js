@@ -31,7 +31,7 @@ window.SETTINGS_SCHEMA = [
       { path: 'machineLearning.enabled', label: 'Machine learning', type: 'bool' },
       { path: 'machineLearning.clip.enabled', label: 'Smart search', type: 'bool' },
       { path: 'machineLearning.clip.modelName', label: 'Smart search model', hint: 'Bigger models find things better but are slower. Changing it re-processes every photo.', type: 'select',
-        options: [['ViT-B-32__openai', 'ViT-B-32 (default, fast)'], ['ViT-B-16-SigLIP2__webli', 'SigLIP2 B-16 (better)'], ['ViT-L-16-SigLIP2-384__webli', 'SigLIP2 L-16 (best, needs GPU)'], ['nllb-clip-base-siglip__v1', 'NLLB SigLIP (multilingual)']] },
+        options: [['ViT-B-32__openai', 'ViT-B-32 (default, fast)'], ['ViT-B-16-SigLIP2__webli', 'SigLIP2 B-16 (better)'], ['ViT-L-16-SigLIP2-384__webli', 'SigLIP2 L-16 (best, needs GPU)'], ['nllb-clip-base-siglip__v1', 'NLLB SigLIP base (multilingual, fast)'], ['nllb-clip-large-siglip__v1', 'NLLB SigLIP large (multilingual, best)']] },
       { path: 'machineLearning.facialRecognition.enabled', label: 'Face recognition', type: 'bool' },
       { path: 'machineLearning.facialRecognition.modelName', label: 'Face model', type: 'select', options: [['buffalo_l', 'buffalo_l (best)'], ['buffalo_m', 'buffalo_m'], ['buffalo_s', 'buffalo_s (fast)'], ['antelopev2', 'antelopev2']] },
       { path: 'machineLearning.facialRecognition.minFaces', label: 'Photos needed to create a person', type: 'number', min: 1, max: 50 },

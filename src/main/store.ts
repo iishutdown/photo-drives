@@ -55,7 +55,7 @@ const configPath = () => path.join(dataRoot(), 'config.json');
  * USB link isn't saturated (it has dropped out under heavy load before).
  * Only affects new items; nothing is re-processed automatically.
  */
-export const TUNING_VERSION = 1;
+export const TUNING_VERSION = 2;
 export const TUNED_SETTINGS = {
   job: {
     thumbnailGeneration: { concurrency: 8 }, metadataExtraction: { concurrency: 8 },
@@ -63,7 +63,8 @@ export const TUNED_SETTINGS = {
     library: { concurrency: 4 }, sidecar: { concurrency: 8 }, search: { concurrency: 8 },
     migration: { concurrency: 4 }, backgroundTask: { concurrency: 8 }, ocr: { concurrency: 4 },
   },
-  machineLearning: { enabled: true },
+  // multilingual smart search (French/Arabic/English...); fits easily in the RTX 4070's 8 GB
+  machineLearning: { enabled: true, clip: { enabled: true, modelName: 'nllb-clip-large-siglip__v1' } },
   ffmpeg: {
     accel: 'nvenc', accelDecode: true, targetVideoCodec: 'h264', acceptedVideoCodecs: ['h264', 'hevc'],
     targetResolution: '1080', crf: 23, preset: 'slow', transcode: 'required', maxBitrate: '0', twoPass: false,
