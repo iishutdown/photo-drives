@@ -1,0 +1,112 @@
+import { app, BrowserWindow, WebContentsView, dialog, ipcMain, safeStorage, session, shell } from 'electron';
+import * as path from 'node:path';
+import { DriveWatcher } from './drives';
+import { Library } from './library';
+import { SecretStore } from './secrets';
+
+// Use the desktop keyring (GNOME Keyring / KWallet) for the app's passwords even when
+// Electron can't tell the desktop from the environment (e.g. started from a launcher).
+if (process.platform === 'linux' && !app.commandLine.hasSwitch('password-store')) {
+  const kde = /kde/i.test(process.env.XDG_CURRENT_DESKTOP || '');
+  app.commandLine.appendSwitch('password-store', kde ? 'kwallet6' : 'gnome-libsecret');
+}
+
+const TOPBAR = 52;
+let win: BrowserWindow | null = null;
+let view: WebContentsView | null = null;
+let lib: Library;
+
+function layoutView() {
+  if (!win || !view) return;
+  const [w, h] = win.getContentSize();
+  view.setBounds({ x: 0, y: TOPBAR, width: w, height: h - TOPBAR });
+}
+
+function closeView() {
+  if (view && win) { win.contentView.removeChildView(view); view.webContents.close(); }
+  view = null;
+}
+
+async function showImmich(driveId: string, userId: string, url: string, token: string) {
+  closeView();
+  const partition = `persist:photodrive-${driveId}-${userId}`;
+  const ses = session.fromPartition(partition);
+  for (const [name, value, httpOnly] of [['immich_access_token', token, true], ['immich_auth_type', 'password', true], ['immich_is_authenticated', 'true', false]] as const) {
+    await ses.cookies.set({ url, name, value, httpOnly, sameSite: 'lax', expirationDate: Date.now() / 1000 + 400 * 86400 });
+  }
+  view = new WebContentsView({ webPreferences: { partition, contextIsolation: true, sandbox: true } });
+  view.webContents.setWindowOpenHandler(({ url: target }) => {
+    if (target.startsWith(url)) view?.webContents.loadURL(target); else shell.openExternal(target);
+    return { action: 'deny' };
+  });
+  // signing out inside Immich would show its password page: go back to the profiles instead
+  view.webContents.on('did-navigate-in-page', (_e, u) => { if (/\/auth\/login/.test(u)) win?.webContents.send('view:closed'); });
+  view.webContents.on('did-navigate', (_e, u) => { if (/\/auth\/login/.test(u)) win?.webContents.send('view:closed'); });
+  win!.contentView.addChildView(view);
+  layoutView();
+  await view.webContents.loadURL(url + '/photos');
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1400, height: 900, minWidth: 900, minHeight: 600, backgroundColor: '#0f0f12',
+    title: 'Photo Drives', icon: path.join(__dirname, '../../assets/icon.png'), autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false },
+  });
+  win.on('resize', layoutView);
+  win.loadFile(path.join(__dirname, '../../src/renderer/index.html'));
+}
+
+function handle(channel: string, fn: (...a: any[]) => any) {
+  ipcMain.handle(channel, async (_e, ...args) => {
+    try { return { ok: true, value: await fn(...args) }; }
+    catch (e: any) { return { ok: false, error: e.message, code: e.code }; }
+  });
+}
+
+app.whenReady().then(() => {
+  const watcher = new DriveWatcher();
+  lib = new Library(watcher, new SecretStore(safeStorage));
+  lib.on('drives', (cards) => win?.webContents.send('drives', cards));
+  lib.on('drive-lost', (id) => { closeView(); win?.webContents.send('drive-lost', id); });
+  watcher.start();
+
+  handle('drives:list', () => lib.cards());
+  handle('drives:open', (fsUuid: string) => lib.openDrive(fsUuid));
+  handle('drives:setup', (fsUuid: string, name: string, profile: string) => lib.setupDrive(fsUuid, name, profile));
+  handle('drives:close', async (id: string) => { closeView(); await lib.closeDrive(id); });
+  handle('drives:eject', async (fsUuid: string) => { closeView(); await lib.ejectDrive(fsUuid); });
+  handle('drives:rename', (id: string, name: string) => lib.renameDrive(id, name));
+
+  handle('profiles:list', (driveId: string) => lib.profiles(driveId));
+  handle('profiles:rename', (d: string, u: string, name: string) => lib.renameProfile(d, u, name));
+  handle('profiles:add', (d: string, name: string) => lib.addProfile(d, name));
+  handle('profiles:setPin', (d: string, u: string, pin: string | null) => lib.setPin(d, u, pin));
+  handle('profiles:removeAvatar', (d: string, u: string) => lib.removeAvatar(d, u));
+  handle('profiles:pickAvatar', async (d: string, u: string) => {
+    const r = await dialog.showOpenDialog(win!, { title: 'Choose a profile picture', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'heic'] }] });
+    if (r.canceled || !r.filePaths[0]) return false;
+    await lib.setAvatar(d, u, r.filePaths[0]);
+    return true;
+  });
+  handle('profiles:open', async (d: string, u: string, pin?: string) => {
+    const { url, token } = await lib.openProfile(d, u, pin);
+    await showImmich(d, u, url, token);
+  });
+  handle('view:close', () => closeView());
+
+  handle('settings:get', () => lib.getSettings());
+  handle('settings:set', (immich: any, stack: any) => lib.setSettings(immich, stack));
+  handle('settings:current', () => lib.currentImmichConfig());
+
+  createWindow();
+});
+
+let quitting = false;
+app.on('before-quit', (e) => {
+  if (quitting) return;
+  e.preventDefault(); quitting = true;
+  closeView();
+  lib.closeAll().finally(() => app.exit(0));
+});
+app.on('window-all-closed', () => app.quit());
