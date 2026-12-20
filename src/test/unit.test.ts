@@ -39,7 +39,7 @@ test('pins', () => {
 });
 
 test('compose gpu toggles cuda image', () => {
-  assert.match(renderCompose({ gpu: true }), /machine-learning:v2\.7\.5-cuda/);
+  assert.match(renderCompose({ gpu: true }), /machine-learning:v4\.0\.0-cuda/);
   assert.doesNotMatch(renderCompose({ gpu: false }), /cuda|nvidia/);
 });
 

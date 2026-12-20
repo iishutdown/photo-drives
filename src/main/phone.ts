@@ -53,7 +53,7 @@ export class PhoneShare {
 
   get active() { return !!this.server; }
 
-  async start(driveId: string, immichPort: number): Promise<void> {
+  async start(driveId: string, immichPort: number, listenPort = immichPort + PHONE_PORT_OFFSET): Promise<void> {
     if (this.server && this.driveId === driveId) return;
     await this.stop();
     const host = lanAddress();
@@ -72,7 +72,7 @@ export class PhoneShare {
     });
     server.on('connection', (s) => { this.sockets.add(s); s.on('close', () => this.sockets.delete(s)); });
     server.requestTimeout = 0; server.headersTimeout = 60_000; server.timeout = 0; // big video uploads
-    const port = immichPort + PHONE_PORT_OFFSET;
+    const port = listenPort;
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(port, '0.0.0.0', resolve); });
     this.server = server; this.driveId = driveId; this.port = port; this.host = host;
   }
@@ -99,7 +99,9 @@ export class PhoneShare {
   private async handle(req: http.IncomingMessage, res: http.ServerResponse, target: { host: string; port: number }) {
     const url = new URL(req.url || '/', 'http://x');
     if (url.pathname === '/phone-login') return this.phoneLogin(req, res, url);
-    const fwd = http.request({ ...target, method: req.method, path: req.url, headers: { ...req.headers, host: `${target.host}:${target.port}` } }, (up) => {
+    // Host is passed through unchanged: Immich v4 rejects cookie requests whose Origin
+    // doesn't match the Host the browser used.
+    const fwd = http.request({ ...target, method: req.method, path: req.url, headers: req.headers }, (up) => {
       res.writeHead(up.statusCode || 502, up.headers);
       up.pipe(res);
     });

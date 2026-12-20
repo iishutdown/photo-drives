@@ -6,7 +6,7 @@ import { compose, docker, gpuAvailable } from './docker';
 import { ImmichApi } from './immich';
 import { KnownDrive, driveDir, randomSecret } from './store';
 
-export const IMMICH_VERSION = 'v2.7.5';
+export const IMMICH_VERSION = 'v4.0.0';
 export const POSTGRES_IMAGE = 'ghcr.io/immich-app/postgres:18-vectorchord0.5.3';
 export const VALKEY_IMAGE = 'docker.io/valkey/valkey:9.1.0';
 
@@ -40,10 +40,10 @@ services:
       DB_DATABASE_NAME: \${DB_DATABASE_NAME}
       REDIS_HOSTNAME: redis
       IMMICH_PORT: "2283"
-      IMMICH_MACHINE_LEARNING_URL: http://immich-machine-learning:3003
       TZ: \${TZ}
     volumes:
       - \${UPLOAD_LOCATION}:/data
+      - \${CACHE_LOCATION}:/cache       # v4: fast cache, kept on the laptop's SSD
     ports:
       - "127.0.0.1:\${PORT}:2283"
     depends_on: [redis, database]
@@ -56,6 +56,7 @@ services:
       # models unload after 5 idle minutes (default): the multilingual search model needs
       # ~3 GB of the 4070's 8 GB, so they must not all stay loaded at once
       MACHINE_LEARNING_WORKERS: "1"
+      MACHINE_LEARNING_MODEL_REVISION: main  # keep the models the search index was built with
       MACHINE_LEARNING_REQUEST_THREADS: "16"
     volumes:
       - model-cache:/cache
@@ -98,10 +99,12 @@ function readEnv(file: string): Record<string, string> {
 export function writeStackFiles(drive: KnownDrive, mountpoint: string, gpu: boolean, dbPassword?: string) {
   const p = stackPaths(drive.id);
   fs.mkdirSync(p.postgres, { recursive: true });
+  fs.mkdirSync(path.join(p.dir, 'cache'), { recursive: true });
   const prev = readEnv(p.env);
   const env = {
     UPLOAD_LOCATION: path.join(mountpoint, drive.dataSubdir),
     DB_DATA_LOCATION: p.postgres,
+    CACHE_LOCATION: path.join(p.dir, 'cache'),
     DB_USERNAME: 'immich',
     DB_DATABASE_NAME: 'immich',
     DB_PASSWORD: dbPassword || prev.DB_PASSWORD || randomSecret(18).replace(/[-_]/g, 'x'),
