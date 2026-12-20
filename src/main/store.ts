@@ -55,11 +55,11 @@ const configPath = () => path.join(dataRoot(), 'config.json');
  * USB link isn't saturated (it has dropped out under heavy load before).
  * Only affects new items; nothing is re-processed automatically.
  */
-export const TUNING_VERSION = 2;
+export const TUNING_VERSION = 3;
 export const TUNED_SETTINGS = {
   job: {
     thumbnailGeneration: { concurrency: 8 }, metadataExtraction: { concurrency: 8 },
-    videoConversion: { concurrency: 3 }, smartSearch: { concurrency: 8 }, faceDetection: { concurrency: 6 },
+    videoConversion: { concurrency: 3 }, smartSearch: { concurrency: 4 }, faceDetection: { concurrency: 4 }, // GPU memory, not speed, is the limit
     library: { concurrency: 4 }, sidecar: { concurrency: 8 }, search: { concurrency: 8 },
     migration: { concurrency: 4 }, backgroundTask: { concurrency: 8 }, ocr: { concurrency: 4 },
   },

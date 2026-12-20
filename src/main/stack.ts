@@ -53,7 +53,8 @@ services:
     image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION}${opts.gpu ? '-cuda' : ''}
     environment:
       TZ: \${TZ}
-      MACHINE_LEARNING_MODEL_TTL: "0"        # keep AI models loaded (plenty of RAM/VRAM)
+      # models unload after 5 idle minutes (default): the multilingual search model needs
+      # ~3 GB of the 4070's 8 GB, so they must not all stay loaded at once
       MACHINE_LEARNING_WORKERS: "1"
       MACHINE_LEARNING_REQUEST_THREADS: "16"
     volumes:

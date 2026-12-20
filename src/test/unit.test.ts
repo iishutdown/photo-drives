@@ -80,5 +80,5 @@ test('easy passwords and tuning migration', async () => {
   const c = st.loadConfig();
   assert.equal(c.tuned, st.TUNING_VERSION);
   assert.equal((c.immichSettings as any).trash.days, 60);           // user choices kept
-  assert.equal((c.immichSettings as any).job.smartSearch.concurrency, 8);
+  assert.equal((c.immichSettings as any).job.smartSearch.concurrency, 4);
 });
