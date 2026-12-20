@@ -23,7 +23,7 @@
     "appId": "local.photodrives.app",
     "productName": "Photo Drives",
     "files": [
-      "dist/**",
+      "dist/main/**",
       "src/renderer/**",
       "assets/**",
       "package.json"
@@ -33,13 +33,19 @@
         "AppImage"
       ],
       "category": "Graphics",
-      "icon": "assets/icon.png"
+      "icon": "assets/icon.png",
+      "syncDesktopName": true,
+      "executableName": "photo-drives"
     },
     "win": {
       "target": [
         "nsis"
       ],
       "icon": "assets/icon.png"
+    },
+    "directories": {
+      "output": "release"
     }
-  }
+  },
+  "desktopName": "photo-drives.desktop"
 }
