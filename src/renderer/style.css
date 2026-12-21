@@ -64,8 +64,10 @@ h2 { font-size: 18px; margin: 32px 0 12px; }
 .avatar.add { background: transparent; border: 2px dashed var(--line); color: var(--muted); font-size: 60px; font-weight: 300; }
 .lock { font-size: 13px; color: var(--muted); }
 
-/* viewer bar */
-#viewerbar { position: fixed; top: 0; left: 0; right: 0; height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); z-index: 5; }
+/* top bar: the same on every screen with a back button, so that button never moves */
+.appbar { position: fixed; top: 0; left: 0; right: 0; height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); z-index: 5; }
+.back { flex: 0 0 116px; padding: 9px 0; text-align: center; white-space: nowrap; }
+.appbar ~ .page { padding-top: 84px; }
 #vb-who { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 /* small avatar used in the top bar and popups: always a fixed size, the picture is cropped to fit */
 .mini { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 8px; font-size: 13px; display: grid; place-items: center; overflow: hidden; color: #fff; }

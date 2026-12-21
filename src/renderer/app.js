@@ -52,6 +52,11 @@ function modal(build) {
   return close;
 }
 
+/** The bar on top of a screen you can go back from. It matches the bar above Immich (#viewerbar), so the back button stays at one spot. */
+function topBar(label, back, ...rest) {
+  return h('header', { class: 'appbar' }, h('button', { class: 'ghost back', onclick: back }, label), ...rest);
+}
+
 // ---------- home: drives ----------
 /** Only drives the user added; one being added shows up as soon as it starts. */
 const homeDrives = () => state.drives.filter((d) => d.added || d.status === 'starting');
@@ -188,7 +193,8 @@ function setupDrive(d, unfinished) {
 async function loadProfiles() {
   const drive = state.drive;
   state.screen = 'loading'; // not 'profiles' yet: nothing may draw the profiles before they are here
-  app.replaceChildren(h('div', { class: 'page who' }, h('h1', {}, 'Loading profiles…'), profileSkeleton(state.profilesOf === drive.id ? state.profiles.length : 4)));
+  app.replaceChildren(topBar('← Drives', leaveProfiles, h('div', { class: 'muted' }, drive.name)),
+    h('div', { class: 'page' }, h('div', { class: 'who' }, h('h1', {}, 'Loading profiles…'), profileSkeleton(state.profilesOf === drive.id ? state.profiles.length : 4))));
   const still = () => state.screen === 'loading' && state.drive === drive;
   try {
     const profiles = await pd.call('profiles:list', drive.id);
@@ -201,6 +207,8 @@ function avatarEl(p, cls = 'avatar') {
   return h('div', { class: `${cls} c-${p.avatarColor || 'primary'}` }, p.avatar ? h('img', { src: p.avatar, alt: '' }) : initials(p.name));
 }
 
+function leaveProfiles() { state.editing = false; renderHome(); }
+
 function renderProfiles(arriving) {
   state.screen = 'profiles';
   const tiles = h('div', { class: 'tiles' });
@@ -212,15 +220,14 @@ function renderProfiles(arriving) {
   }
   if (state.editing) tiles.append(h('button', { class: 'tile', onclick: addProfile }, h('div', { class: 'avatar add' }, '+'), h('div', { class: 'tname' }, 'Add profile')));
 
-  app.replaceChildren(h('div', { class: 'page' },
-    h('div', { class: 'topline' },
-      h('button', { class: 'ghost', onclick: () => { state.editing = false; renderHome(); } }, '← Drives'),
+  app.replaceChildren(
+    topBar('← Drives', leaveProfiles,
       h('div', { class: 'muted' }, state.drive.name),
       h('div', { class: 'spacer' }),
       h('button', { class: 'ghost', onclick: renameDrive }, 'Rename drive'),
       h('button', { class: 'phone-btn' + (window.phoneSharingOn ? ' on' : ''), onclick: () => connectPhone(null) }, window.phoneSharingOn ? '📱 Phone sharing on' : '📱 Connect your phone'),
       h('button', { onclick: renderSettings }, '⚙  Settings')),
-    h('div', { class: 'who' },
+    h('div', { class: 'page' }, h('div', { class: 'who' },
       h('h1', {}, state.editing ? 'Edit profiles' : 'Who\'s looking?'),
       tiles,
       h('div', { style: 'margin-top:48px' },
@@ -325,9 +332,11 @@ function setPath(o, p, v) {
 async function renderSettings() {
   const back = state.screen === 'profiles' ? renderProfiles : renderHome;
   state.screen = 'settings';
-  app.replaceChildren(h('div', { class: 'page settings' }, h('h1', { style: 'margin-bottom:24px' }, 'Settings'), [0, 1, 2].map((i) => h('div', { class: 'skeleton-block', style: `--i:${i}` }))));
+  const bar = topBar('← Back', back);
+  app.replaceChildren(bar, h('div', { class: 'page settings' }, h('h1', { style: 'margin-bottom:24px' }, 'Settings'), [0, 1, 2].map((i) => h('div', { class: 'skeleton-block', style: `--i:${i}` }))));
   const s = await pd.call('settings:get');
   const current = await pd.call('settings:current').catch(() => null);
+  if (!bar.isConnected) return; // the user already went back
   const inputs = [];
 
   const sections = SETTINGS_SCHEMA.map((sec) => h('section', {},
@@ -366,8 +375,7 @@ async function renderSettings() {
     } catch (e) { status.textContent = e.message; }
   });
 
-  app.replaceChildren(h('div', { class: 'page settings' },
-    h('div', { class: 'topline' }, h('button', { class: 'ghost', onclick: back }, '← Back'), h('div', { class: 'spacer' })),
+  app.replaceChildren(bar, h('div', { class: 'page settings' },
     h('h1', {}, 'Settings'),
     h('p', { class: 'muted' }, 'These apply to every drive. You can change them with no drive plugged in; each drive gets them when it is opened.'),
     ...sections,
