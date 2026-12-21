@@ -26,8 +26,11 @@ function layoutView() {
 }
 
 function closeView() {
-  if (view && win) { win.contentView.removeChildView(view); view.webContents.close(); }
+  const v = view;
   view = null;
+  if (!v) return;
+  win?.contentView.removeChildView(v);
+  if (v.webContents && !v.webContents.isDestroyed()) v.webContents.close();
 }
 
 async function showImmich(driveId: string, userId: string, url: string, token: string) {
@@ -57,6 +60,9 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false },
   });
   win.on('resize', layoutView);
+  // Quitting continues after the window is gone (stopping Immich reports its status):
+  // forget the window so nothing talks to a destroyed one and aborts the shutdown.
+  win.on('closed', () => { win = null; closeView(); });
   win.loadFile(path.join(__dirname, '../../src/renderer/index.html'));
 }
 
