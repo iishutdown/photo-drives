@@ -63,7 +63,7 @@ async function inEngine(argv: string[], timeoutMs = 60_000, input?: string): Pro
   return r.out;
 }
 /** Runs a shell script in the app's Linux; `args` are $1, $2… */
-export const engineSh = (script: string, args: string[] = [], timeoutMs?: number) => inEngine(['sh', '-ec', script, 'sh', ...args], timeoutMs);
+export const engineSh = (script: string, args: string[] = [], timeoutMs?: number, input?: string) => inEngine(['sh', '-ec', script, 'sh', ...args], timeoutMs, input);
 
 // ---------------- paths ----------------
 const letterOf = (p: string) => /^([A-Za-z]):/.exec(p)?.[1].toLowerCase();

@@ -2,16 +2,15 @@
 // Docker itself mounts the share (a "local" volume of type cifs), so no administrator password and
 // no extra software are needed, and it works the same with Docker Desktop on Windows.
 // Nothing here ever deletes a Docker volume: a volume is only a saved address, but its content is the drive.
-import { execFile, spawn } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn } from 'node:child_process';
 import * as crypto from 'node:crypto';
 import * as dns from 'node:dns/promises';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import type { DetectedDrive } from './drives';
 import { docker } from './docker';
+import { engineSh, ensureEngine } from './engine';
 
-const run = promisify(execFile);
 const SMB_PORT = 445;
 const HELPER_IMAGE = 'docker.io/valkey/valkey:9.1.0'; // already part of every drive's stack; has a shell
 
@@ -251,14 +250,30 @@ export function parseGioShares(out: string): string[] {
     .filter((x) => !x.endsWith('$')).sort((a, b) => a.localeCompare(b));
 }
 
+/** Lists a server's shares: $1 = its address, $2 = user name or nothing; the login comes on standard input. */
+export const SMB_LIST = `
+command -v smbclient >/dev/null || { export DEBIAN_FRONTEND=noninteractive; { apt-get -qq update && apt-get -qq -y install --no-install-recommends smbclient; } >/dev/null 2>&1 </dev/null; } || { echo NOTOOL; exit 0; }
+if [ -n "$2" ]; then umask 077; login=$(mktemp); trap 'rm -f "$login"' EXIT; cat > "$login"; set -- "$1" -A "$login"; else set -- "$1" -N; fi
+ip=$1; shift
+timeout 20 smbclient -g -L "//$ip" "$@" 2>&1 || true`;
+
+/** smbclient's list, one "Disk|name|comment" per line; hidden shares (ending in $) are left out. */
+export function parseSmbShares(out: string, withLogin: boolean): string[] {
+  const shares = [...out.matchAll(/^Disk\|([^|\r\n]+)\|/gm)].map((m) => m[1]).filter((x) => !x.endsWith('$'));
+  if (shares.length || /^IPC\|/m.test(out)) return shares.sort((a, b) => a.localeCompare(b));
+  if (/LOGON_FAILURE|ACCESS_DENIED|ACCOUNT_|PASSWORD_/.test(out)) throw new NetError('AUTH', withLogin ? 'Wrong user name or password.' : 'This server asks for a user name and password.');
+  throw new NetError('NOLIST', 'The shared drives can\'t be listed on this computer. Type the name of the drive instead.');
+}
+
 /** The shared drives of a server. Fails with AUTH if it wants a login, NOLIST if they can't be listed from here. */
 export async function listShares(host: string, user: string, password: string): Promise<string[]> {
   const ip = await resolveHost(host);
   if (!ip) throw new NetError('OFFLINE', `${host} does not answer. Check that it is on, that file sharing is enabled on it, and that this computer is on the same network.`);
   if (process.platform === 'win32') {
-    // Windows uses the logins it already knows for this server
-    const r = await run('net', ['view', `\\\\${host}`], { windowsHide: true }).then((x) => x.stdout, (e) => { throw new NetError(/\b5\b/.test(String(e.stderr)) ? 'AUTH' : 'NOLIST', 'Windows could not list the shared drives. Type the name of the drive instead.'); });
-    return r.split(/\r?\n/).map((l) => /^(\S.*?)\s{2,}(?:Disk|Disque)\b/i.exec(l)?.[1]).filter((x): x is string => !!x);
+    // Windows itself refuses servers without a password (such as a Freebox), so ask from the app's own Linux
+    await ensureEngine();
+    const r = await engineSh(SMB_LIST, [ip, user], 180_000, user ? `username=${user}\npassword=${password}\n` : '');
+    return parseSmbShares(r, !!user);
   }
   const h = net.isIP(ip) === 4 ? ip : host;
   const uri = `smb://${user ? encodeURIComponent(user) + '@' : ''}${h}/`;

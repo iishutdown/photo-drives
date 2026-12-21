@@ -230,3 +230,11 @@ test('which copy of the library opens', async () => {
   assert.equal(parseInfo('{"half'), null);
   assert.equal(backupDate('immich-db-backup-20261221T020000-v4.0.0-pg18.sql.gz'), '2026-12-21T02:00:00');
 });
+
+test('windows: shares listed by smbclient', async () => {
+  const { parseSmbShares } = await import('../main/network');
+  assert.deepEqual(parseSmbShares('Disk|usb disk|x\nDisk|C$|\nIPC|IPC$|\nDisk|Films|\n', false), ['Films', 'usb disk']);
+  assert.deepEqual(parseSmbShares('IPC|IPC$|\n', false), []);
+  assert.throws(() => parseSmbShares('session setup failed: NT_STATUS_LOGON_FAILURE', false), (e: any) => e.code === 'AUTH');
+  assert.throws(() => parseSmbShares('NOTOOL', false), (e: any) => e.code === 'NOLIST');
+});

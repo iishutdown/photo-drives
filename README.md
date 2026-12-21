@@ -16,7 +16,7 @@ Behind the scenes, each drive gets its own Immich stack in Docker (currently Imm
 
 **Windows.** The app installs a small private WSL distribution called `PhotoDrives` with Docker in it, on first start. Docker Desktop is not needed. `src/main/engine.ts` explains how it works.
 
-Network drives are mounted by Docker itself (a CIFS volume), so no administrator password is needed. Their login is kept with the app's other passwords, and Docker also stores it in the volume's settings on this computer. Removing a network drive from the app deletes nothing on it. Listing the shares uses `gio` on Linux and `net view` on Windows (not tested yet); if that fails, type the share's name.
+Network drives are mounted by Docker itself (a CIFS volume), so no administrator password is needed. Their login is kept with the app's other passwords, and Docker also stores it in the volume's settings on this computer. Removing a network drive from the app deletes nothing on it. Listing the shares uses `gio` on Linux and `smbclient`, inside the app's own Linux, on Windows; if that fails, type the share's name.
 
 ## Requirements
 

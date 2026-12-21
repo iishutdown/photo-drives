@@ -103,7 +103,7 @@ async function chooseShare(b, close, server) {
       }
     } catch (e) {
       list.replaceChildren(); err.textContent = e.message;
-      if (e.code === 'AUTH') login.show();
+      if (e.code === 'AUTH') login.show(); else typed.focus();
     }
     again.disabled = false;
   };

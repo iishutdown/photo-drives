@@ -8,7 +8,7 @@ APT="apt-get -qq -y -o Acquire::Retries=3 -o Dpkg::Use-Pty=0"
 
 echo "STEP Installing Docker in it (a few minutes)…"
 $APT update >/dev/null
-$APT install --no-install-recommends ca-certificates curl gnupg iptables procps kmod docker.io docker-compose-v2 >/dev/null
+$APT install --no-install-recommends ca-certificates curl gnupg iptables procps kmod docker.io docker-compose-v2 smbclient >/dev/null
 
 # this Linux only runs Docker: no Windows programs inside it, no automatic mounts (see engine.ts)
 cat > /etc/wsl.conf <<'CONF'
