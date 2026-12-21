@@ -52,9 +52,12 @@ export function backupDate(file: string): string | null {
  * 'save' (the copy on the drive) or 'backup' (Immich's daily backup, for drives that never had a save).
  * Throws AskError when going on by itself could lose something.
  */
-export function decideSource(o: { hasDb: boolean; sync?: SyncState; info: SaveInfo | null; backup: string | null; me: string; choice?: Choice }): 'local' | 'save' | 'backup' {
+export function decideSource(o: { hasDb: boolean; sync?: SyncState; info: SaveInfo | null; backup: string | null; hasPhotos?: boolean; me: string; choice?: Choice }): 'local' | 'save' | 'backup' {
   const saved = o.info?.saveId ? o.info : null;
   if (!saved) {
+    if (!o.hasDb && !o.backup && o.hasPhotos) {
+      throw new Error('This drive has photos, but no copy of its library to open them with. Update Photo Drives on the computer where you last used it, open the drive there and close it with Eject. Then open it here.');
+    }
     if (o.hasDb || !o.backup) return 'local';
     if (!o.choice) throw new AskError({ kind: 'OLD_BACKUP', when: backupDate(o.backup) });
     return 'backup';

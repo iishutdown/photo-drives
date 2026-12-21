@@ -208,6 +208,7 @@ test('which copy of the library opens', async () => {
   // never saved on the drive
   assert.equal(go({ hasDb: false }), 'local');
   assert.equal(go({}), 'local');
+  assert.throws(() => decideSource({ hasDb: false, info: null, backup: null, hasPhotos: true, me: 'me' }), /has photos/); // never start an empty library over them
   assert.equal(go({ hasDb: false, backup: 'b' }), 'OLD_BACKUP');
   assert.equal(go({ hasDb: false, backup: 'b', choice: 'drive' }), 'backup');
   assert.equal(go({ hasDb: false, backup: 'b', info: info({ saveId: '' }) }), 'OLD_BACKUP');

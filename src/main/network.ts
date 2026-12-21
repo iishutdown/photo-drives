@@ -173,6 +173,11 @@ export class NetMount {
     await inShare(this.root, this.a, 'set -e; mkdir -p "$(dirname "/d/$1")"; cat > "/d/$1.tmp"; mv -f "/d/$1.tmp" "/d/$1"', [rel], text);
   }
 
+  /** Are there originals in the library? */
+  async hasPhotos(dataSubdir: string): Promise<boolean> {
+    return (await inShare(this.root, this.a, 'ls "/d/$1/library" "/d/$1/upload" 2>/dev/null | grep -v ":$" | grep -v "^$" | head -1 || true', [dataSubdir])).trim() !== '';
+  }
+
   async backups(dataSubdir: string): Promise<string[]> {
     const out = await inShare(this.root, this.a, 'ls "/d/$1/backups" 2>/dev/null || true', [dataSubdir]);
     return out.split('\n').filter((f) => /\.sql\.gz$/.test(f)).sort();

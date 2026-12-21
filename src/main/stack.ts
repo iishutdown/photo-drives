@@ -199,7 +199,8 @@ export class DriveStack {
     const info = await this.readInfo();
     const hasDb = await databaseExists(this.drive.id);
     const backup = hasDb || info?.saveId ? null : await this.latestBackup();
-    const source = decideSource({ hasDb, sync: this.drive.sync, info, backup, me: ctx.me, choice: ctx.choice });
+    const hasPhotos = !hasDb && !info?.saveId && !backup && await this.hasPhotos();
+    const source = decideSource({ hasDb, sync: this.drive.sync, info, backup, hasPhotos, me: ctx.me, choice: ctx.choice });
 
     await writeStackFiles(this.drive, this.mountpoint, gpu, undefined, this.photosVolume);
     onStatus('Checking for Immich (downloaded the first time only)…', STEP.download);
@@ -252,6 +253,15 @@ export class DriveStack {
     if (this.net) return parseInfo(await this.net.readText(path.posix.join(this.drive.dataSubdir, SAVE_INFO)));
     try { return parseInfo(fs.readFileSync(path.join(this.dataPath, SAVE_INFO), 'utf8')); }
     catch (e: any) { if (e.code === 'ENOENT') return null; throw e; } // unreadable is not the same as missing
+  }
+
+  /** Are there originals on the drive? A new or half set up library only has Immich's own hidden files. */
+  private async hasPhotos(): Promise<boolean> {
+    if (this.net) return this.net.hasPhotos(this.drive.dataSubdir);
+    return ['library', 'upload'].some((d) => {
+      try { return fs.readdirSync(path.join(this.dataPath, d)).some((f) => !f.startsWith('.')); }
+      catch (e: any) { if (e.code === 'ENOENT') return false; throw e; }
+    });
   }
 
   private async writeInfo(info: SaveInfo) {
