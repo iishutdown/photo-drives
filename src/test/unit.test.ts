@@ -92,3 +92,83 @@ test('docker answers each question when it appears', async (t) => {
   const out = await docker(['x'], { timeoutMs: 5000, answers: [{ when: /Password/, send: '\n' }, { when: /Sessions/, send: 'n\n' }] });
   assert.match(out, /got \[\] \[n\]/);
 });
+
+test('network addresses: every way of writing them', async () => {
+  const { parseAddress, showAddress } = await import('../main/network');
+  const want = { host: '192.168.1.254', share: 'Disque dur', path: 'Photos/2024', user: '' };
+  assert.deepEqual(parseAddress('\\\\192.168.1.254\\Disque dur\\Photos\\2024'), want);
+  assert.deepEqual(parseAddress('smb://192.168.1.254:445/Disque%20dur/Photos/2024/'), want);
+  assert.deepEqual(parseAddress(' //192.168.1.254/Disque dur/Photos/2024'), want);
+  assert.equal(showAddress(want), '\\\\192.168.1.254\\Disque dur\\Photos\\2024');
+  assert.deepEqual(parseAddress('smb://freebox:x@Freebox-Server.local/usb'), { host: 'Freebox-Server.local', share: 'usb', path: '', user: 'freebox' });
+  assert.deepEqual(parseAddress('http://mafreebox.freebox.fr/login.php'), { host: 'mafreebox.freebox.fr', share: '', path: '', user: '' });
+  for (const bad of ['', 'a b', '//host/usb/../..', 'host,uid=0/usb']) assert.throws(() => parseAddress(bad));
+});
+
+test('network mount options: guest, login with commas, library folder', async () => {
+  const { mountOptions } = await import('../main/network');
+  const a = { host: 'box', share: 'usb disk', path: '', user: '' };
+  const guest = mountOptions(a, '', '10.0.0.1', 'immich-data', { uid: 1000, gid: 1000 });
+  assert.equal(guest.device, '//box/usb disk/immich-data');
+  assert.match(guest.o, /^addr=10\.0\.0\.1,guest,uid=1000,gid=1000,/);
+  assert.equal(mountOptions(a, '', '10.0.0.1', '.').device, '//box/usb disk');
+  assert.match(mountOptions({ ...a, user: 'me' }, 'p,uid=0', '10.0.0.1').o, /username=me,password=p,,uid=0,/);
+});
+
+test('network mount errors are explained and never show the password', async () => {
+  const { mountError } = await import('../main/network');
+  const a = { host: 'box', share: 'usb', path: '', user: 'me' };
+  const raw = (why: string) => `failed to mount local volume: mount //box/usb:/x, data: addr=1.1.1.1,username=me,password=********,,permission denied SECRET,noperm: ${why}`;
+  assert.equal(mountError(raw('permission denied'), a).code, 'AUTH');
+  assert.equal(mountError(raw('no such file or directory'), a).code, 'NOSHARE');
+  assert.equal(mountError(raw('host is down'), a).code, 'OFFLINE');
+  assert.equal(mountError('host is down', a).code, 'OFFLINE');
+  const other = mountError(raw('something else'), a);
+  assert.equal(other.code, 'OTHER'); assert.doesNotMatch(other.message, /SECRET/);
+});
+
+test('network drive probe: marker, plain Immich library, empty drive', async () => {
+  const { parseProbe } = await import('../main/network');
+  const df = '//box/usb disk 1000 400 600 40% /d\n';
+  assert.deepEqual(parseProbe(`{"id":"15fb47d6","dataSubdir":"immich-data"}\n@@\nimmich-data\n@@\n${df}`),
+    { layout: { markerId: '15fb47d6', dataSubdir: 'immich-data' }, sizeBytes: 1024000, freeBytes: 614400 });
+  assert.deepEqual(parseProbe(`\n@@\n.\n@@\n${df}`).layout, { markerId: null, dataSubdir: '.' });
+  assert.equal(parseProbe(`\n@@\n@@\n${df}`).layout, null);
+  assert.equal(parseProbe(`{"id":"../../x","dataSubdir":"../y"}\n@@\n@@\n${df}`).layout, null);
+});
+
+test('share list and home addresses', async () => {
+  const { parseGioShares, homeAddresses } = await import('../main/network');
+  assert.deepEqual(parseGioShares('smb://1.2.3.4/._usb%20disk\nsmb://1.2.3.4/._IPC$\nsmb://1.2.3.4/._guest\n'), ['guest', 'usb disk']);
+  const i = (address: string, internal = false) => [{ address, family: 'IPv4', internal } as any];
+  const all = homeAddresses({ lo: i('127.0.0.1', true), wlp4s0: i('192.168.1.149'), docker0: i('172.17.0.1'), eth1: i('8.8.8.8') });
+  assert.equal(all.length, 253); assert.ok(all.includes('192.168.1.254')); assert.ok(!all.includes('192.168.1.149'));
+});
+
+test('network drive in use survives one missed check, not two', async () => {
+  const { NetworkWatcher } = await import('../main/network');
+  const d: any = { id: 'net:1', host: 'box', share: 'usb', path: '', user: '', layout: null, sizeBytes: 1, freeBytes: 1 };
+  let up = true;
+  const w = new NetworkWatcher(() => [d], async () => up);
+  const mounted = () => w.drives()[0].mountpoint;
+  await w.check(); assert.equal(mounted(), 'net:1');
+  w.use('net:1', async () => true); up = false;
+  await w.check(); assert.equal(mounted(), 'net:1');
+  await w.check(); assert.equal(mounted(), null);
+  w.release('net:1'); up = true; await w.check(); assert.equal(mounted(), 'net:1');
+});
+
+test('network drive pulled out of a router that stays on is noticed', async () => {
+  const { NetworkWatcher } = await import('../main/network');
+  const d: any = { id: 'net:1', host: 'box', share: 'usb', path: '', user: '', layout: null, sizeBytes: 1, freeBytes: 1 };
+  const w = new NetworkWatcher(() => [d], async () => true);
+  await w.check(); w.use('net:1', async () => false);
+  for (let i = 0; i < 3; i++) await w.check();
+  assert.equal(w.drives()[0].mountpoint, null);
+});
+
+test('compose uses the network volume for photos', () => {
+  const y = renderCompose({ gpu: false, photosVolume: 'photodrives-net-abc' });
+  assert.match(y, /- photos:\/data/); assert.match(y, /external: true\n    name: photodrives-net-abc/);
+  assert.match(renderCompose({ gpu: false }), /- \$\{UPLOAD_LOCATION\}:\/data/);
+});

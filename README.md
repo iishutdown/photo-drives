@@ -3,6 +3,7 @@
 A desktop app (Linux and Windows) that shows the photos on your external drives the way [Immich](https://immich.app) does, with no server to keep running.
 
 - With no drive plugged in, it shows "No drive plugged in". Drives appear as you plug them in.
+- "Add drive" also adds a drive on your home network: a USB drive plugged into your router (such as a Freebox) or any Windows/SMB share. The app finds the devices that share files, or you can type an address like `\\192.168.1.254\USB`. The drive then behaves like a plugged-in one.
 - Each drive holds its own Immich library. Pick a drive, then pick a profile (Netflix-style). Names and pictures are editable, and each profile can have an optional PIN.
 - Clicking a profile opens the full Immich interface for that account, with no password to type.
 - Global settings (jobs, machine learning, video transcoding, thumbnails) apply to every drive and can be changed with no drive connected.
@@ -10,6 +11,8 @@ A desktop app (Linux and Windows) that shows the photos on your external drives 
 - Uses the NVIDIA GPU for AI (CUDA) and video encoding (NVENC) when available.
 
 Behind the scenes, each drive gets its own Immich stack in Docker (currently Immich v4.0.0). The photos stay on the drive. The database lives on the computer under `~/.local/share/photo-drives/`, and a backup copy is kept on the drive.
+
+Network drives are mounted by Docker itself (a CIFS volume), so no administrator password is needed. Their login is kept with the app's other passwords, and Docker also stores it in the volume's settings on this computer. Removing a network drive from the app deletes nothing on it. Listing the shares uses `gio` on Linux and `net view` on Windows (not tested yet); if that fails, type the share's name.
 
 ## Requirements
 

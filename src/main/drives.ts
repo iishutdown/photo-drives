@@ -24,6 +24,8 @@ export interface DetectedDrive extends Volume {
   /** how the drive's Immich data was found, or null if it isn't a photo drive (yet) */
   layout: { markerId: string | null; dataSubdir: string } | null;
   freeBytes: number | null;
+  /** a shared drive on the home network; its mountpoint is not a folder of this computer */
+  network?: boolean;
 }
 
 /** Looks for the app marker or an existing Immich library on a mounted volume. */
@@ -171,11 +173,13 @@ export class DriveWatcher extends EventEmitter {
   private last = '';
   private timer: NodeJS.Timeout | null = null;
   current: DetectedDrive[] = [];
+  /** more drives to show next to the plugged-in ones (network drives) */
+  extra: () => DetectedDrive[] = () => [];
 
   start(intervalMs = 2000) {
     const tick = async () => {
       try {
-        const list = await detectDrives();
+        const list = [...await detectDrives(), ...this.extra()];
         const key = JSON.stringify(list.map((d) => [d.device, d.fsUuid, d.mountpoint, !!d.layout, d.layout?.markerId]));
         this.current = list;
         if (key !== this.last) { this.last = key; this.emit('change', list); }

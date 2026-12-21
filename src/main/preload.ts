@@ -2,7 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 const call = async (channel: string, ...args: unknown[]) => {
   const r = await ipcRenderer.invoke(channel, ...args);
-  if (!r.ok) throw Object.assign(new Error(r.error), { code: r.code });
+  // a plain object: Electron drops extra fields such as `code` from real Errors here
+  if (!r.ok) throw { message: r.error, code: r.code };
   return r.value;
 };
 

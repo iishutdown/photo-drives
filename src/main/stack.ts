@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { RunOpts, compose, docker, dockerPipe, gpuAvailable } from './docker';
 import { ImmichApi } from './immich';
+import { NetMount } from './network';
 import { KnownDrive, driveDir, randomSecret } from './store';
 
 export const IMMICH_VERSION = 'v4.0.0';
@@ -19,7 +20,7 @@ export function stackPaths(id: string): StackPaths {
 
 export const projectName = (id: string) => `photodrive-${id.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
 
-export function renderCompose(opts: { gpu: boolean; uid?: number; gid?: number }): string {
+export function renderCompose(opts: { gpu: boolean; uid?: number; gid?: number; photosVolume?: string }): string {
   const gpuBlock = (caps: string) => opts.gpu ? `
     deploy:
       resources:
@@ -42,7 +43,7 @@ services:
       IMMICH_PORT: "2283"
       TZ: \${TZ}
     volumes:
-      - \${UPLOAD_LOCATION}:/data
+      - ${opts.photosVolume ? 'photos' : '\${UPLOAD_LOCATION}'}:/data
       - \${CACHE_LOCATION}:/cache       # v4: fast cache, kept on the laptop's SSD
     ports:
       - "127.0.0.1:\${PORT}:2283"
@@ -83,7 +84,10 @@ services:
 volumes:
   model-cache:
     name: photodrives-model-cache
-`;
+${opts.photosVolume ? `  photos:                 # the shared drive on the network
+    external: true
+    name: ${opts.photosVolume}
+` : ''}`;
 }
 
 function readEnv(file: string): Record<string, string> {
@@ -96,13 +100,13 @@ function readEnv(file: string): Record<string, string> {
   return out;
 }
 
-export function writeStackFiles(drive: KnownDrive, mountpoint: string, gpu: boolean, dbPassword?: string) {
+export function writeStackFiles(drive: KnownDrive, mountpoint: string, gpu: boolean, dbPassword?: string, photosVolume?: string) {
   const p = stackPaths(drive.id);
   fs.mkdirSync(p.postgres, { recursive: true });
   fs.mkdirSync(path.join(p.dir, 'cache'), { recursive: true });
   const prev = readEnv(p.env);
   const env = {
-    UPLOAD_LOCATION: path.join(mountpoint, drive.dataSubdir),
+    UPLOAD_LOCATION: photosVolume || path.join(mountpoint, drive.dataSubdir),
     DB_DATA_LOCATION: p.postgres,
     CACHE_LOCATION: path.join(p.dir, 'cache'),
     DB_USERNAME: 'immich',
@@ -113,7 +117,7 @@ export function writeStackFiles(drive: KnownDrive, mountpoint: string, gpu: bool
   };
   fs.writeFileSync(p.env, Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n') + '\n', { mode: 0o600 });
   const uid = process.getuid?.(), gid = process.getgid?.();
-  fs.writeFileSync(p.compose, renderCompose({ gpu, uid, gid }));
+  fs.writeFileSync(p.compose, renderCompose({ gpu, uid, gid, photosVolume }));
   return p;
 }
 
@@ -130,12 +134,16 @@ export function hasDatabase(id: string): boolean {
 
 export class DriveStack {
   readonly api: ImmichApi;
-  constructor(public drive: KnownDrive, public mountpoint: string) {
+  private photosVolume?: string;
+  /** `net` is set when the drive is shared on the network instead of plugged in */
+  constructor(public drive: KnownDrive, public mountpoint: string, private net?: NetMount) {
     this.api = new ImmichApi(`http://127.0.0.1:${drive.port}`);
   }
   get project() { return projectName(this.drive.id); }
   get paths() { return stackPaths(this.drive.id); }
   get dataPath() { return path.join(this.mountpoint, this.drive.dataSubdir); }
+  /** what Docker mounts as /data: a folder, or the network drive's volume */
+  private get dataSource() { return this.photosVolume || this.dataPath; }
 
   private c(args: string[], timeoutMs = 600_000, input?: string, answers?: RunOpts['answers']) {
     return compose(this.project, this.paths.compose, ['--env-file', this.paths.env, ...args], { timeoutMs, input, answers });
@@ -143,9 +151,10 @@ export class DriveStack {
 
   async start(wantGpu: boolean, onStatus: (s: string) => void = () => undefined) {
     const gpu = wantGpu && (await gpuAvailable());
-    writeStackFiles(this.drive, this.mountpoint, gpu);
+    if (this.net) this.photosVolume = await this.net.dataVolume(this.drive.dataSubdir);
+    writeStackFiles(this.drive, this.mountpoint, gpu, undefined, this.photosVolume);
     if (!hasDatabase(this.drive.id)) {
-      const backup = this.latestBackup();
+      const backup = await this.latestBackup();
       if (backup) { onStatus('Restoring the library database from the drive backup…'); await this.restore(backup, onStatus); }
     }
     onStatus('Downloading Immich (first time only)…');
@@ -186,6 +195,12 @@ export class DriveStack {
   async down() { await this.c(['down', '-t', '30'], 120_000); }
   async isRunning() { return (await this.c(['ps', '-q', 'immich-server']).catch(() => '')).trim().length > 0; }
 
+  /** Can Immich still read the drive? (a network drive can go away while its
+   *  server stays on). Asks for the free space, because a folder list can come from memory. */
+  async canReadPhotos() {
+    return this.c(['exec', '-T', 'immich-server', 'stat', '-f', '/data'], 20_000).then(() => true, () => false);
+  }
+
   psql(sql: string) {
     return this.c(['exec', '-T', 'database', 'psql', '-U', 'immich', '-d', 'immich', '-At', '-c', sql], 60_000);
   }
@@ -205,10 +220,12 @@ export class DriveStack {
 
   backupsDir() { return path.join(this.dataPath, 'backups'); }
 
-  latestBackup(): string | null {
+  /** File name of the newest database backup on the drive. */
+  async latestBackup(): Promise<string | null> {
+    if (this.net) return (await this.net.backups(this.drive.dataSubdir)).pop() || null;
     try {
       const files = fs.readdirSync(this.backupsDir()).filter((f) => /\.sql\.gz$/.test(f)).sort();
-      return files.length ? path.join(this.backupsDir(), files[files.length - 1]) : null;
+      return files.pop() || null;
     } catch { return null; }
   }
 
@@ -234,11 +251,10 @@ export class DriveStack {
     }
     if (!ready) throw new Error('The database did not start, so the backup was not restored.');
     onStatus('Restoring database…');
-    const rel = path.relative(this.dataPath, file).split(path.sep).join('/');
     // the server image has gzip; stream the dump through it into psql (Immich's documented restore)
-    const script = `gunzip --stdout "/data/${rel}" | sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g"`;
+    const script = `gunzip --stdout "/data/backups/${file}" | sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g"`;
     await dockerPipe(
-      ['run', '--rm', '-v', `${this.dataPath}:/data:ro`, '--entrypoint', 'sh', `ghcr.io/immich-app/immich-server:${IMMICH_VERSION}`, '-c', script],
+      ['run', '--rm', '-v', `${this.dataSource}:/data:ro`, '--entrypoint', 'sh', `ghcr.io/immich-app/immich-server:${IMMICH_VERSION}`, '-c', script],
       ['compose', '-p', this.project, '-f', this.paths.compose, '--env-file', this.paths.env,
         'exec', '-T', 'database', 'psql', '-U', 'immich', '-d', 'postgres', '-v', 'ON_ERROR_STOP=0', '-q'],
       3_600_000);

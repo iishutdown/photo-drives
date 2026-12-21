@@ -110,3 +110,11 @@ h2 { font-size: 18px; margin: 32px 0 12px; }
 .kv span { color: var(--muted); }
 .kv code { font-family: ui-monospace, monospace; background: var(--panel2); padding: 5px 8px; border-radius: 8px; word-break: break-all; user-select: all; }
 button.small { padding: 4px 10px; font-size: 12.5px; }
+
+/* add a drive */
+.choices { display: flex; flex-direction: column; gap: 10px; }
+.choice { display: flex; align-items: center; gap: 14px; text-align: left; border-radius: var(--radius); padding: 14px 16px; border: 1px solid var(--line); }
+.choice:hover:not(:disabled) { border-color: var(--primary-strong); }
+.choice .icon { width: 34px; height: 34px; flex: 0 0 34px; color: var(--primary); }
+.choice .name { font-weight: 600; overflow-wrap: anywhere; }
+.choice .muted { font-size: 13px; margin-top: 2px; }

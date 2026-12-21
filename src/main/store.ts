@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
+import type { NetworkDrive } from './network';
 
 export function dataRoot(): string {
   if (process.env.PHOTO_DRIVES_HOME) return process.env.PHOTO_DRIVES_HOME;
@@ -35,6 +36,8 @@ export interface AppConfig {
   tuned?: number;
   /** optional app PINs, key `${driveId}/${userId}` */
   pins: Record<string, PinRecord>;
+  /** shared drives added by the user, by id ("net:…"); their passwords are in the secret store */
+  network: Record<string, NetworkDrive>;
 }
 
 const defaults = (): AppConfig => ({
@@ -45,6 +48,7 @@ const defaults = (): AppConfig => ({
   },
   stack: { gpu: true },
   pins: {},
+  network: {},
 });
 
 const configPath = () => path.join(dataRoot(), 'config.json');

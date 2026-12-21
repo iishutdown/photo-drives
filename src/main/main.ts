@@ -1,6 +1,7 @@
 import { app, BrowserWindow, WebContentsView, dialog, ipcMain, safeStorage, session, shell } from 'electron';
 import * as path from 'node:path';
 import { DriveWatcher } from './drives';
+import { discover, listShares, parseAddress } from './network';
 import { Library } from './library';
 import { SecretStore } from './secrets';
 import { PhoneShare } from './phone';
@@ -78,8 +79,9 @@ app.whenReady().then(() => {
   lib = new Library(watcher, new SecretStore(safeStorage));
   lib.on('drives', (cards) => win?.webContents.send('drives', cards));
   phone = new PhoneShare({ login: async (d, u, pin) => (await lib.openProfile(d, u, pin)).token });
-  lib.on('drive-lost', (id) => { closeView(); if (phone.driveId === id) phone.stop(); win?.webContents.send('drive-lost', id); });
+  lib.on('drive-lost', (id, network) => { closeView(); if (phone.driveId === id) phone.stop(); win?.webContents.send('drive-lost', id, network); });
   watcher.start();
+  lib.net.start();
 
   handle('drives:list', () => lib.cards());
   const autoPhone = async (driveId: string) => {
@@ -91,6 +93,17 @@ app.whenReady().then(() => {
   handle('drives:setup', async (fsUuid: string, name: string, profile: string) => { const k = await lib.setupDrive(fsUuid, name, profile); await autoPhone(k.id); return k; });
   handle('drives:close', async (id: string) => { closeView(); if (phone.driveId === id) await phone.stop(); await lib.closeDrive(id); });
   handle('drives:eject', async (fsUuid: string) => { closeView(); await phone.stop(); await lib.ejectDrive(fsUuid); });
+
+  handle('net:discover', () => discover());
+  handle('net:parse', (address: string) => parseAddress(address));
+  handle('net:shares', (host: string, user: string, password: string) => listShares(parseAddress(host).host, user, password));
+  handle('net:add', (address: string, user: string, password: string) => lib.addNetworkDrive(address, user, password));
+  handle('net:forget', async (id: string) => {
+    const k = lib.watcher.current.find((d) => d.fsUuid === id);
+    const open = k && lib.knownFor(k);
+    if (open && lib.isOpen(open.id) && phone.driveId === open.id) await phone.stop();
+    await lib.forgetNetworkDrive(id);
+  });
 
   handle('phone:start', async (driveId: string) => {
     const d = lib.cfg.drives[driveId]; if (!d) throw new Error('Unknown drive.');
