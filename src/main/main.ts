@@ -42,6 +42,8 @@ async function showImmich(driveId: string, userId: string, url: string, token: s
     await ses.cookies.set({ url, name, value, httpOnly, sameSite: 'lax', expirationDate: Date.now() / 1000 + 400 * 86400 });
   }
   view = new WebContentsView({ webPreferences: { partition, contextIsolation: true, sandbox: true } });
+  const shown = view;
+  shown.setVisible(false); // the profile screen keeps its loading animation until Immich has something to show
   view.webContents.setWindowOpenHandler(({ url: target }) => {
     if (target.startsWith(url)) view?.webContents.loadURL(target); else shell.openExternal(target);
     return { action: 'deny' };
@@ -51,7 +53,8 @@ async function showImmich(driveId: string, userId: string, url: string, token: s
   view.webContents.on('did-navigate', (_e, u) => { if (/\/auth\/login/.test(u)) win?.webContents.send('view:closed'); });
   win!.contentView.addChildView(view);
   layoutView();
-  await view.webContents.loadURL(url + '/photos');
+  try { await shown.webContents.loadURL(url + '/photos'); }
+  finally { if (view === shown) shown.setVisible(true); }
 }
 
 function createWindow() {

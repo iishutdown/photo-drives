@@ -1,4 +1,4 @@
-/* global pd, SETTINGS_SCHEMA */
+/* global pd, SETTINGS_SCHEMA, addDrive, removeDrive, networkLogin, disconnectDrive, connectPhone, openingProgress, trackOpening, withBusy, profileSkeleton */
 'use strict';
 
 // ---------- tiny DOM helper (text is always set as text, never as HTML) ----------
@@ -32,11 +32,20 @@ function toast(msg, ms = 4000) {
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add('hidden'), ms);
 }
 
+let modalNow = 0;
 function modal(build) {
   const m = document.getElementById('modal'), body = document.getElementById('modal-body');
+  const mine = ++modalNow;
+  if (body.onclose) body.onclose();
+  body.onclose = null;
   body.replaceChildren(); m.classList.remove('hidden');
   if (state.screen === 'viewer') pd.call('view:visible', false);
-  const close = () => { m.classList.add('hidden'); if (state.screen === 'viewer') pd.call('view:visible', true); if (body.onclose) body.onclose(); };
+  const close = () => {
+    if (mine !== modalNow) return; // another window took its place
+    modalNow++;
+    m.classList.add('hidden'); if (state.screen === 'viewer') pd.call('view:visible', true);
+    const done = body.onclose; body.onclose = null; if (done) done();
+  };
   build(body, close);
   const first = body.querySelector('input'); if (first) setTimeout(() => first.focus(), 30);
   m.onclick = (e) => { if (e.target === m) close(); };
@@ -44,9 +53,13 @@ function modal(build) {
 }
 
 // ---------- home: drives ----------
+/** Only drives the user added; one being added shows up as soon as it starts. */
+const homeDrives = () => state.drives.filter((d) => d.added || d.status === 'starting');
+let home = null; // what the home screen shows now: { grid, cards: Map(fsUuid -> { key, el, progress }) }
+
 function renderHome() {
   state.screen = 'home';
-  const drives = state.drives;
+  const drives = homeDrives();
   const page = h('div', { class: 'page' },
     h('div', { class: 'topline' },
       h('div', { class: 'brand' }, svg(ICON_LOGO), 'Photo Drives'),
@@ -54,49 +67,75 @@ function renderHome() {
       h('button', { class: 'primary', id: 'add-drive', onclick: addDrive }, '＋ Add drive'),
       h('button', { onclick: renderSettings }, '⚙  Settings')));
 
+  home = { grid: null, cards: new Map() };
   if (!drives.length) {
-    page.append(h('div', { class: 'empty' }, svg(ICON_EMPTY),
-      h('h1', {}, 'No drive plugged in'),
-      h('p', {}, 'Plug in one of your photo drives. It will show up here by itself. For a drive on your network, such as one plugged into your router, use Add drive.')));
+    page.append(h('div', { class: 'empty enter' }, svg(ICON_EMPTY),
+      h('h1', {}, 'No drives here right now'),
+      h('p', {}, 'Click Add drive to add one. Drives you already added come back by themselves when you plug them in.')));
   } else {
     page.append(h('h1', {}, 'Your drives'), h('p', { class: 'muted' }, 'Choose a drive to see its profiles.'));
-    const grid = h('div', { class: 'grid', style: 'margin-top:22px' });
-    for (const d of drives) grid.append(driveCard(d));
-    page.append(grid);
+    home.grid = h('div', { class: 'grid', style: 'margin-top:22px' });
+    page.append(home.grid);
+    updateHome();
+    [...home.grid.children].forEach((el, i) => { el.classList.add('enter'); el.style.setProperty('--i', i); });
   }
   app.replaceChildren(page);
 }
 
-function driveCard(d) {
+/** Changes only the cards that changed, so running animations don't start over. */
+function updateHome() {
+  const drives = homeDrives();
+  if (!home || !!home.grid !== !!drives.length) return renderHome();
+  if (!home.grid) return;
+  for (const [id, c] of home.cards) if (!drives.some((d) => d.fsUuid === id)) { c.el.remove(); home.cards.delete(id); }
+  drives.forEach((d, i) => {
+    const old = home.cards.get(d.fsUuid);
+    const opening = d.status === 'starting';
+    const key = JSON.stringify(opening ? { ...d, message: '', step: 0 } : d);
+    if (old && old.key === key) { if (old.progress) old.progress.update(d); return; }
+    const progress = opening ? openingProgress(d) : null;
+    const el = driveCard(d, progress);
+    if (old) old.el.replaceWith(el);
+    else home.grid.insertBefore(el, home.grid.children[i] || null);
+    home.cards.set(d.fsUuid, { key, el, progress });
+  });
+}
+
+function driveCard(d, progress) {
   const used = d.sizeBytes && d.freeBytes !== null ? (d.sizeBytes - d.freeBytes) / d.sizeBytes : null;
   const busy = d.status === 'starting' || d.status === 'stopping';
   const name = d.known ? d.known.name : d.label;
   const openable = d.isPhotoDrive || d.known;
-  const card = h('div', { class: 'drive' + (openable && !busy ? ' clickable' : '') },
-    h('div', { class: 'row' }, svg(d.network ? ICON_NETWORK : ICON_DRIVE),
+  const click = (fn) => (e) => { e.stopPropagation(); fn(e.currentTarget); };
+  const card = h('div', { class: 'drive' + (openable && !busy ? ' clickable' : '') + (busy ? ' busy' : '') },
+    h('button', { class: 'ghost remove', title: 'Remove from this screen', 'aria-label': `Remove ${name} from this screen`, disabled: busy || (!d.network && !d.known), onclick: click(() => removeDrive(d)) }, '✕'),
+    h('div', { class: 'row head' }, svg(d.network ? ICON_NETWORK : ICON_DRIVE),
       h('div', { style: 'min-width:0' }, h('div', { class: 'name' }, name), h('div', { class: 'muted', style: 'font-size:13px;overflow-wrap:anywhere' }, `${d.network ? d.device : d.label} · ${fmtBytes(d.sizeBytes)}`))),
-    used !== null ? h('div', {}, h('div', { class: 'bar' }, h('div', { style: `width:${Math.round(used * 100)}%` })),
+    used !== null && !progress ? h('div', {}, h('div', { class: 'bar' }, h('div', { style: `width:${Math.round(used * 100)}%` })),
       h('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, `${fmtBytes(d.freeBytes)} free`)) : null,
-    h('div', { class: 'status ' + d.status }, busy ? h('span', { class: 'spinner' }) : null,
+    progress ? progress.el : h('div', { class: 'status ' + d.status }, busy ? h('span', { class: 'spinner' }) : null,
       d.message || (openable ? (d.mounted ? (d.network ? 'Photo drive · on your network' : 'Photo drive') : d.network ? 'Not reachable right now' : 'Photo drive · not mounted') : 'No photo library on this drive')),
     h('div', { class: 'row' },
-      openable ? h('button', { class: 'primary', disabled: busy, onclick: (e) => { e.stopPropagation(); openDrive(d); } }, d.status === 'open' ? 'Show profiles' : 'Open')
-        : h('button', { disabled: busy, onclick: (e) => { e.stopPropagation(); setupDrive(d); } }, 'Set up this drive'),
+      openable ? h('button', { class: 'primary', disabled: busy, onclick: click(() => openDrive(d)) }, d.status === 'open' ? 'Show profiles' : 'Open')
+        : h('button', { disabled: busy, onclick: click(() => setupDrive(d)) }, 'Set up this drive'),
       h('div', { class: 'spacer' }),
       d.network
-        ? (d.status === 'open'
-          ? h('button', { class: 'ghost', title: 'Stop using this drive', onclick: (e) => { e.stopPropagation(); disconnectDrive(d); } }, 'Disconnect')
-          : h('button', { class: 'ghost', title: 'Take this drive off the home screen', disabled: busy, onclick: (e) => { e.stopPropagation(); removeNetworkDrive(d); } }, 'Remove'))
-        : h('button', { class: 'ghost', title: 'Stop and safely remove', disabled: busy, onclick: (e) => { e.stopPropagation(); eject(d); } }, '⏏ Eject')));
+        ? (d.status === 'open' ? h('button', { class: 'ghost', title: 'Stop using this drive', onclick: click((b) => withBusy(b, () => disconnectDrive(d))) }, 'Disconnect') : null)
+        : h('button', { class: 'ghost', title: 'Stop and safely remove', disabled: busy, onclick: click((b) => withBusy(b, () => eject(d))) }, '⏏ Eject')));
   if (openable && !busy) card.addEventListener('click', () => openDrive(d));
   return card;
 }
 
+/** Goes to the drive's profiles, unless the user went somewhere else while it was opening. */
+async function showOpened(known) {
+  if (state.screen !== 'home') return toast(`${known.name} is ready.`);
+  state.drive = known; state.editing = false;
+  await loadProfiles();
+}
+
 async function openDrive(d) {
   try {
-    const known = d.status === 'open' && d.known ? d.known : await pd.call('drives:open', d.fsUuid);
-    state.drive = known;
-    await loadProfiles();
+    await showOpened(d.status === 'open' && d.known ? d.known : await pd.call('drives:open', d.fsUuid));
   } catch (e) {
     if (d.network && e.code === 'AUTH') return networkLogin(d);
     if (e.code === 'UNFINISHED') return setupDrive(d, true);
@@ -115,37 +154,60 @@ function setupDrive(d, unfinished) {
     const prof = h('input', { placeholder: 'Your name' });
     const err = h('div', { class: 'err' });
     const go = h('button', { class: 'primary' }, 'Set up');
+    const form = h('div', { class: 'form' });
     go.onclick = async () => {
-      go.disabled = true; err.textContent = 'Setting up… this takes a few minutes the first time.';
-      try { state.drive = await pd.call('drives:setup', d.fsUuid, name.value, prof.value || 'Me'); close(); await loadProfiles(); }
-      catch (e) { err.textContent = e.message; go.disabled = false; }
+      err.textContent = '';
+      let visible = true;
+      const progress = openingProgress({ ...d, status: 'starting', step: 0, message: 'Getting started…' }, true);
+      const follow = (cards) => { const c = cards.find((x) => x.fsUuid === d.fsUuid); if (c && c.status === 'starting') progress.update(c); };
+      drivesListeners.add(follow);
+      b.onclose = () => { visible = false; drivesListeners.delete(follow); progress.stop(); };
+      b.replaceChildren(h('div', { class: 'hero' }, svg(d.network ? ICON_NETWORK : ICON_DRIVE)),
+        h('h3', { style: 'text-align:center' }, `Setting up ${name.value || 'your drive'}`), progress.el,
+        h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'The first time can take a few minutes. You can hide this window; the drive keeps being set up.'),
+        h('div', { class: 'actions' }, h('button', { onclick: close }, 'Hide')));
+      try {
+        const known = await pd.call('drives:setup', d.fsUuid, name.value, prof.value || 'Me');
+        close(); await showOpened(known);
+      } catch (e) {
+        if (!visible) return toast(`Setting up the drive failed. ${e.message}`, 10000);
+        b.onclose(); b.onclose = null;
+        err.textContent = e.message; go.textContent = 'Try again'; b.replaceChildren(form);
+      }
     };
-    b.append(h('h3', {}, unfinished ? 'Finish setting up this drive' : 'Set up this drive for photos'),
+    prof.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
+    form.append(h('h3', {}, unfinished ? 'Finish setting up this drive' : 'Set up this drive for photos'),
       h('p', { class: 'muted', style: 'margin:0' }, unfinished ? 'The first setup stopped before it was finished. Name your profile to complete it.' : 'This creates a new, empty photo library on the drive. Files already on the drive are not touched.'),
       h('label', {}, 'Drive name', name), h('label', {}, 'First profile', prof), err,
       h('div', { class: 'actions' }, h('button', { onclick: close }, 'Cancel'), go));
+    b.append(form);
   });
 }
 
 // ---------- profiles ----------
 async function loadProfiles() {
-  state.screen = 'profiles';
-  app.replaceChildren(h('div', { class: 'page who' }, h('h1', {}, h('span', { class: 'spinner' }), 'Loading profiles…')));
-  try { state.profiles = await pd.call('profiles:list', state.drive.id); renderProfiles(); }
-  catch (e) { toast(e.message, 8000); renderHome(); }
+  const drive = state.drive;
+  state.screen = 'loading'; // not 'profiles' yet: nothing may draw the profiles before they are here
+  app.replaceChildren(h('div', { class: 'page who' }, h('h1', {}, 'Loading profiles…'), profileSkeleton(state.profilesOf === drive.id ? state.profiles.length : 4)));
+  const still = () => state.screen === 'loading' && state.drive === drive;
+  try {
+    const profiles = await pd.call('profiles:list', drive.id);
+    if (!still()) return;
+    state.profiles = profiles; state.profilesOf = drive.id; renderProfiles(true);
+  } catch (e) { if (still()) { toast(e.message, 8000); renderHome(); } }
 }
 
 function avatarEl(p, cls = 'avatar') {
   return h('div', { class: `${cls} c-${p.avatarColor || 'primary'}` }, p.avatar ? h('img', { src: p.avatar, alt: '' }) : initials(p.name));
 }
 
-function renderProfiles() {
+function renderProfiles(arriving) {
   state.screen = 'profiles';
   const tiles = h('div', { class: 'tiles' });
-  for (const p of state.profiles) {
+  for (const [i, p] of state.profiles.entries()) {
     const av = avatarEl(p);
     if (state.editing) av.append(h('div', { class: 'badge' }, '✎'));
-    tiles.append(h('button', { class: 'tile', onclick: () => (state.editing ? editProfile(p) : openProfile(p)) },
+    tiles.append(h('button', { class: 'tile' + (arriving === true ? ' enter' : ''), style: `--i:${i}`, onclick: (e) => (state.editing ? editProfile(p) : openProfile(p, e.currentTarget)) },
       av, h('div', { class: 'tname' }, p.name), p.hasPin ? h('div', { class: 'lock' }, '🔒 PIN') : null));
   }
   if (state.editing) tiles.append(h('button', { class: 'tile', onclick: addProfile }, h('div', { class: 'avatar add' }, '+'), h('div', { class: 'tname' }, 'Add profile')));
@@ -180,10 +242,10 @@ function addProfile() {
     b.append(h('h3', {}, 'Add profile'), h('p', { class: 'muted', style: 'margin:0' }, 'A new account with its own photos on this drive.'),
       h('label', {}, 'Name', name), err,
       h('div', { class: 'actions' }, h('button', { onclick: close }, 'Cancel'),
-        h('button', { class: 'primary', onclick: async () => {
+        h('button', { class: 'primary', onclick: (ev) => withBusy(ev.currentTarget, async () => {
           if (!name.value.trim()) return;
           try { await pd.call('profiles:add', state.drive.id, name.value); close(); await loadProfiles(); } catch (e) { err.textContent = e.message; }
-        } }, 'Add')));
+        }) }, 'Add')));
   });
 }
 
@@ -191,7 +253,7 @@ function editProfile(p) {
   modal((b, close) => {
     const name = h('input', { value: p.name });
     const err = h('div', { class: 'err' });
-    const act = (fn) => async () => { try { err.textContent = ''; await fn(); } catch (e) { err.textContent = e.message; } };
+    const act = (fn) => (ev) => withBusy(ev.currentTarget, async () => { try { err.textContent = ''; await fn(); } catch (e) { err.textContent = e.message; } });
     const pinNew = h('input', { class: 'pin-input', type: 'password', inputmode: 'numeric', maxlength: 8, placeholder: p.hasPin ? 'new PIN' : '4–8 digits' });
     b.append(
       h('div', { class: 'row', style: 'gap:16px' }, avatarEl(p, 'avatar'), h('div', {},
@@ -216,29 +278,32 @@ function askPin(p) {
     modal((b, close) => {
       const pin = h('input', { class: 'pin-input', type: 'password', inputmode: 'numeric', maxlength: 8 });
       const err = h('div', { class: 'err' });
-      const ok = async () => {
+      const go = h('button', { class: 'primary', onclick: () => ok() }, 'Open');
+      const ok = () => (go.disabled ? null : withBusy(go, async () => {
+        err.textContent = '';
         try { await pd.call('profiles:open', state.drive.id, p.id, pin.value); close(); resolve(true); }
         catch (e) { err.textContent = e.code === 'PIN' ? 'Wrong PIN' : e.message; pin.value = ''; pin.focus(); }
-      };
+      }));
       pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); });
       b.append(h('div', { style: 'text-align:center' }, avatarEl(p)), h('h3', { style: 'text-align:center' }, `PIN for ${p.name}`), pin, err,
-        h('div', { class: 'actions' }, h('button', { onclick: () => { close(); resolve(false); } }, 'Cancel'), h('button', { class: 'primary', onclick: ok }, 'Open')));
+        h('div', { class: 'actions' }, h('button', { onclick: () => { close(); resolve(false); } }, 'Cancel'), go));
       b.firstChild.firstChild.style.margin = '0 auto';
     });
   });
 }
 
-async function openProfile(p) {
+async function openProfile(p, tile) {
+  const wait = (on) => { if (tile) { tile.classList.toggle('loading', on); tile.parentElement?.classList.toggle('waiting', on); } };
   try {
     if (p.hasPin) { if (!(await askPin(p))) return; }
-    else await pd.call('profiles:open', state.drive.id, p.id);
+    else { wait(true); await pd.call('profiles:open', state.drive.id, p.id); }
     state.current = p; state.screen = 'viewer';
     const who = document.getElementById('vb-who');
     who.replaceChildren(avatarEl(p, 'mini'), p.name);
     document.getElementById('vb-drive').textContent = state.drive.name;
     document.getElementById('viewerbar').classList.remove('hidden');
     app.replaceChildren();
-  } catch (e) { toast(e.message, 8000); }
+  } catch (e) { wait(false); toast(e.message, 8000); }
 }
 
 function leaveViewer() {
@@ -260,6 +325,7 @@ function setPath(o, p, v) {
 async function renderSettings() {
   const back = state.screen === 'profiles' ? renderProfiles : renderHome;
   state.screen = 'settings';
+  app.replaceChildren(h('div', { class: 'page settings' }, h('h1', { style: 'margin-bottom:24px' }, 'Settings'), [0, 1, 2].map((i) => h('div', { class: 'skeleton-block', style: `--i:${i}` }))));
   const s = await pd.call('settings:get');
   const current = await pd.call('settings:current').catch(() => null);
   const inputs = [];
@@ -284,7 +350,7 @@ async function renderSettings() {
 
   const status = h('span', { class: 'muted' });
   const save = h('button', { class: 'primary' }, 'Save settings');
-  save.onclick = async () => {
+  save.onclick = () => withBusy(save, async () => {
     const immich = {}; const stack = { ...s.stack };
     for (const { f, input, isStack } of inputs) {
       if (input.value === '') continue;
@@ -293,13 +359,12 @@ async function renderSettings() {
       else if (f.type === 'bool') v = v === 'true';
       if (isStack) stack[f.path.slice(7)] = v; else setPath(immich, f.path, v);
     }
-    save.disabled = true; status.textContent = 'Saving…';
+    status.textContent = 'Saving…';
     try {
       const res = await pd.call('settings:set', immich, stack);
       status.textContent = res.length ? res.join(' · ') : 'Saved. It will be applied to each drive when you open it.';
     } catch (e) { status.textContent = e.message; }
-    save.disabled = false;
-  };
+  });
 
   app.replaceChildren(h('div', { class: 'page settings' },
     h('div', { class: 'topline' }, h('button', { class: 'ghost', onclick: back }, '← Back'), h('div', { class: 'spacer' })),
@@ -310,7 +375,13 @@ async function renderSettings() {
 }
 
 // ---------- events ----------
-pd.on('drives', (cards) => { state.drives = cards; if (state.screen === 'home') renderHome(); });
+const drivesListeners = new Set(); // open windows that follow a drive's progress
+pd.on('drives', (cards) => {
+  state.drives = cards;
+  cards.forEach(trackOpening);
+  for (const fn of drivesListeners) fn(cards);
+  if (state.screen === 'home') updateHome();
+});
 pd.on('drive-lost', (id, network) => {
   if (window.phoneSharingOn) setPhoneButtons(false);
   if (state.drive && state.drive.id === id) {
@@ -320,4 +391,4 @@ pd.on('drive-lost', (id, network) => {
 });
 pd.on('view:closed', leaveViewer);
 
-pd.call('drives:list').then((c) => { state.drives = c; renderHome(); });
+pd.call('drives:list').then((c) => { state.drives = c; if (state.screen === 'home') updateHome(); });

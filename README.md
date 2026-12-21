@@ -2,8 +2,8 @@
 
 A desktop app (Linux and Windows) that shows the photos on your external drives the way [Immich](https://immich.app) does, with no server to keep running.
 
-- With no drive plugged in, it shows "No drive plugged in". Drives appear as you plug them in.
-- "Add drive" also adds a drive on your home network: a USB drive plugged into your router (such as a Freebox) or any Windows/SMB share. The app finds the devices that share files, or you can type an address like `\\192.168.1.254\USB`. The drive then behaves like a plugged-in one.
+- The home screen shows only the drives you added with "Add drive". A drive you already added comes back by itself when you plug it in; any other drive stays out until you add it. The ✕ on a card takes it off the screen without touching the drive.
+- "Add drive" adds a drive plugged into this computer, or a drive on your home network: a USB drive plugged into your router (such as a Freebox) or any Windows/SMB share. The app finds the devices that share files, or you can type an address like `\\192.168.1.254\USB`. The drive then behaves like a plugged-in one.
 - Each drive holds its own Immich library. Pick a drive, then pick a profile (Netflix-style). Names and pictures are editable, and each profile can have an optional PIN.
 - Clicking a profile opens the full Immich interface for that account, with no password to type.
 - Global settings (jobs, machine learning, video transcoding, thumbnails) apply to every drive and can be changed with no drive connected.

@@ -1,4 +1,4 @@
-/* global pd, h, modal, state, avatarEl, toast, renderProfiles */
+/* global pd, h, modal, state, avatarEl, toast, renderProfiles, withBusy */
 'use strict';
 // "Connect your phone": turns on sharing on the home network and shows a one-time QR code.
 window.phoneSharingOn = false;
@@ -65,8 +65,7 @@ async function connectPhone(preselect) {
     // login details for the official Immich phone app (backs up in the background)
     const appSection = () => {
       const box = h('div', { class: 'app-login' });
-      const show = h('button', { onclick: async () => {
-        show.disabled = true;
+      const show = h('button', { onclick: () => withBusy(show, async () => {
         try {
           const l = await pd.call('phone:appLogin', state.drive.id, chosen.id);
           const pw = h('code', {}, '••••••••••••');
@@ -80,8 +79,8 @@ async function connectPhone(preselect) {
               h('button', { class: 'ghost small', onclick: (e) => { visible = !visible; pw.textContent = visible ? l.password : '••••••••••••'; e.target.textContent = visible ? 'Hide' : 'Show'; } }, 'Show'),
               copy(l.password)),
             h('div', { class: 'muted', style: 'font-size:12px' }, 'For background backup, turn on "Keep phone access on" in Settings.'));
-        } catch (e) { show.disabled = false; toast(e.message, 8000); }
-      } }, 'Show login for the Immich app');
+        } catch (e) { toast(e.message, 8000); }
+      }) }, 'Show login for the Immich app');
       box.append(show);
       return box;
     };

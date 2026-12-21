@@ -1,4 +1,4 @@
-/* global pd, h, svg, modal, toast, state, renderHome, setupDrive, openDrive, fmtBytes, ICON_DRIVE, ICON_NETWORK */
+/* global pd, h, svg, modal, toast, state, renderHome, searching, withBusy, setupDrive, openDrive, fmtBytes, ICON_DRIVE, ICON_NETWORK */
 'use strict';
 // "Add drive": a drive plugged into this computer, or a shared drive on the home network.
 
@@ -19,22 +19,29 @@ function chooseKind(b, close) {
 // ---------- on this computer ----------
 function localDrives(b, close) {
   const list = h('div', { class: 'choices' });
+  let shown = '';
   const draw = () => {
-    if (!list.isConnected && list.dataset.shown) return clearInterval(timer);
-    const drives = state.drives.filter((d) => !d.network);
-    list.replaceChildren(...(drives.length ? drives.map((d) => {
-      const ready = d.isPhotoDrive || d.known;
-      return h('button', { class: 'choice', disabled: d.status === 'starting' || d.status === 'stopping', onclick: () => { close(); if (ready) openDrive(d); else setupDrive(d); } }, svg(ICON_DRIVE),
-        h('div', {}, h('div', { class: 'name' }, d.known ? d.known.name : d.label),
-          h('div', { class: 'muted' }, `${fmtBytes(d.sizeBytes)} · ${ready ? 'has a photo library, click to open' : 'no photo library yet, click to set up'}`)));
-    }) : [h('div', { class: 'muted' }, h('span', { class: 'spinner' }), 'Plug the drive in now. It will show up here by itself.')]));
+    const local = state.drives.filter((d) => !d.network);
+    const key = JSON.stringify(local.map((d) => [d.fsUuid, d.label, d.added, d.status, d.isPhotoDrive, d.sizeBytes]));
+    if (key === shown) return; // nothing new: leave the animation running
+    shown = key;
+    const fresh = local.filter((d) => !d.added);
+    list.replaceChildren(
+      ...fresh.map((d) => {
+        const ready = d.isPhotoDrive || d.known;
+        return h('button', { class: 'choice enter', disabled: d.status === 'starting' || d.status === 'stopping', onclick: () => { close(); if (ready) openDrive(d); else setupDrive(d); } }, svg(ICON_DRIVE),
+          h('div', {}, h('div', { class: 'name' }, d.known ? d.known.name : d.label),
+            h('div', { class: 'muted' }, `${fmtBytes(d.sizeBytes)} · ${ready ? 'has a photo library, click to add it' : 'no photo library yet, click to set up'}`)));
+      }),
+      ...(fresh.length ? [] : [searching(ICON_DRIVE, 'Plug the drive in now. It will show up here by itself.')]),
+      ...local.filter((d) => d.added).map((d) => h('div', { class: 'choice muted' }, svg(ICON_DRIVE),
+        h('div', {}, h('div', { class: 'name' }, d.known ? d.known.name : d.label), h('div', { class: 'muted' }, 'Already on your home screen')))));
   };
   draw();
   const timer = setInterval(draw, 1000);
   b.onclose = () => clearInterval(timer);
   b.replaceChildren(h('h3', {}, 'Drives on this computer'), list,
     h('div', { class: 'actions' }, h('button', { onclick: () => { clearInterval(timer); chooseKind(b, close); } }, 'Back')));
-  list.dataset.shown = '1';
 }
 
 // ---------- on my network ----------
@@ -52,10 +59,10 @@ function findServers(b, close) {
   };
   address.addEventListener('keydown', (e) => { if (e.key === 'Enter') next(); });
   const search = async () => {
-    list.replaceChildren(h('div', { class: 'muted' }, h('span', { class: 'spinner' }), 'Looking for drives on your network…'));
+    list.replaceChildren(searching(ICON_NETWORK, 'Looking for drives on your network…'));
     let found = [];
     try { found = await pd.call('net:discover'); } catch (e) { err.textContent = e.message; }
-    list.replaceChildren(...found.map((s) => h('button', { class: 'choice', onclick: () => (s.sharing ? chooseShare(b, close, s) : (err.textContent = FREEBOX_OFF)) }, svg(ICON_NETWORK),
+    list.replaceChildren(...found.map((s) => h('button', { class: 'choice enter', onclick: () => (s.sharing ? chooseShare(b, close, s) : (err.textContent = FREEBOX_OFF)) }, svg(ICON_NETWORK),
       h('div', {}, h('div', { class: 'name' }, s.name), h('div', { class: 'muted' }, s.sharing ? s.host : 'File sharing is turned off')))));
     if (!found.length) list.append(h('div', { class: 'muted' }, 'Nothing that shares files was found.'));
     list.append(h('button', { class: 'small ghost', style: 'align-self:flex-start', onclick: search }, '↻ Search again'));
@@ -85,10 +92,10 @@ async function chooseShare(b, close, server) {
   const pick = (share) => connectShare(b, close, { ...server, user: login.name.value }, `\\\\${server.host}\\${share}`, login.pass.value);
   const load = async () => {
     err.textContent = ''; again.disabled = true;
-    list.replaceChildren(h('div', { class: 'muted' }, h('span', { class: 'spinner' }), 'Asking for its drives…'));
+    list.replaceChildren(searching(ICON_NETWORK, 'Asking for its drives…'));
     try {
       const shares = await pd.call('net:shares', server.host, login.name.value, login.pass.value);
-      list.replaceChildren(...shares.map((s) => h('button', { class: 'choice', onclick: () => pick(s) }, svg(ICON_NETWORK), h('div', { class: 'name' }, s))));
+      list.replaceChildren(...shares.map((s) => h('button', { class: 'choice enter', onclick: () => pick(s) }, svg(ICON_NETWORK), h('div', { class: 'name' }, s))));
       if (!shares.length) {
         list.append(h('div', { class: 'muted' }, server.isFreebox
           ? 'The Freebox answers, but it is not sharing any drive yet. Plug the USB drive into the Freebox, wait a few seconds, then click Refresh.'
@@ -118,7 +125,7 @@ async function connectShare(b, close, server, address, password) {
   const go = h('button', { class: 'primary' }, 'Connect');
   const connect = async () => {
     go.disabled = true; err.textContent = '';
-    status.replaceChildren(h('span', { class: 'spinner' }), 'Connecting…');
+    status.replaceChildren(searching(ICON_NETWORK, 'Connecting…'));
     try {
       const r = await pd.call('net:add', address, login.name.value, login.pass.value);
       close();
@@ -149,9 +156,17 @@ async function disconnectDrive(d) {
   catch (e) { toast(e.message, 8000); }
 }
 
-function removeNetworkDrive(d) {
-  modal((b, close) => b.append(h('h3', {}, 'Remove this network drive?'),
-    h('p', { class: 'muted', style: 'margin:0' }, 'It only leaves this screen. Nothing on the drive is deleted, and you can add it again later.'),
-    h('div', { class: 'actions' }, h('button', { onclick: close }, 'Cancel'),
-      h('button', { class: 'primary', onclick: async () => { close(); try { await pd.call('net:forget', d.fsUuid); } catch (e) { toast(e.message, 8000); } } }, 'Remove'))));
+/** Takes any drive off the home screen; "Add drive" brings it back. */
+function removeDrive(d) {
+  modal((b, close) => {
+    const err = h('div', { class: 'err' });
+    const go = h('button', { class: 'primary', onclick: () => withBusy(go, async () => {
+      err.textContent = '';
+      try { if (d.network) await pd.call('net:forget', d.fsUuid); else await pd.call('drives:hide', d.known.id); close(); }
+      catch (e) { err.textContent = e.message; }
+    }) }, 'Remove');
+    b.append(h('h3', {}, `Remove ${d.known ? d.known.name : d.label}?`),
+      h('p', { class: 'muted', style: 'margin:0' }, 'It only leaves this screen. Nothing on the drive is deleted, and you can bring it back with Add drive.'), err,
+      h('div', { class: 'actions' }, h('button', { onclick: close }, 'Cancel'), go));
+  });
 }
