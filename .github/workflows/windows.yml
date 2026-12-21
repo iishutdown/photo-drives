@@ -3,7 +3,7 @@ name: Windows installer
 on:
   workflow_dispatch:
   push:
-    branches: [windows]
+    branches: [main]
 permissions:
   contents: read
 jobs:
