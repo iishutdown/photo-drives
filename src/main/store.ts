@@ -22,6 +22,8 @@ export interface KnownDrive {
   /** subfolder on the drive that holds the Immich data (mounted at /data) */
   dataSubdir: string;
   createdAt: string;
+  /** taken off the home screen by the user; "Add drive" brings it back */
+  hidden?: boolean;
 }
 
 export interface PinRecord { salt: string; hash: string }

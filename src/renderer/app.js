@@ -99,6 +99,7 @@ async function openDrive(d) {
     await loadProfiles();
   } catch (e) {
     if (d.network && e.code === 'AUTH') return networkLogin(d);
+    if (e.code === 'UNFINISHED') return setupDrive(d, true);
     toast(e.message, 8000);
   }
 }
@@ -108,9 +109,9 @@ async function eject(d) {
   catch (e) { toast(e.message, 8000); }
 }
 
-function setupDrive(d) {
+function setupDrive(d, unfinished) {
   modal((b, close) => {
-    const name = h('input', { value: d.label || 'Photos' });
+    const name = h('input', { value: (d.known && d.known.name) || d.label || 'Photos' });
     const prof = h('input', { placeholder: 'Your name' });
     const err = h('div', { class: 'err' });
     const go = h('button', { class: 'primary' }, 'Set up');
@@ -119,8 +120,8 @@ function setupDrive(d) {
       try { state.drive = await pd.call('drives:setup', d.fsUuid, name.value, prof.value || 'Me'); close(); await loadProfiles(); }
       catch (e) { err.textContent = e.message; go.disabled = false; }
     };
-    b.append(h('h3', {}, 'Set up this drive for photos'),
-      h('p', { class: 'muted', style: 'margin:0' }, 'This creates a new, empty photo library on the drive. Files already on the drive are not touched.'),
+    b.append(h('h3', {}, unfinished ? 'Finish setting up this drive' : 'Set up this drive for photos'),
+      h('p', { class: 'muted', style: 'margin:0' }, unfinished ? 'The first setup stopped before it was finished. Name your profile to complete it.' : 'This creates a new, empty photo library on the drive. Files already on the drive are not touched.'),
       h('label', {}, 'Drive name', name), h('label', {}, 'First profile', prof), err,
       h('div', { class: 'actions' }, h('button', { onclick: close }, 'Cancel'), go));
   });

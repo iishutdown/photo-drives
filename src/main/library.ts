@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { EventEmitter } from 'node:events';
 import * as crypto from 'node:crypto';
 import { DetectedDrive, DriveWatcher, MARKER, ejectVolume, mountVolume, inspectMount } from './drives';
-import { DriveStack } from './stack';
+import { DriveStack, STEP } from './stack';
 import { NetError, NetMount, NetworkDrive, NetworkWatcher, parseAddress, sameShare } from './network';
 import { ImmichApi, ImmichUser } from './immich';
 import { SecretStore } from './secrets';
@@ -18,6 +18,10 @@ export interface DriveCard {
   fsUuid: string; label: string; device: string; sizeBytes: number; freeBytes: number | null;
   mounted: boolean; isPhotoDrive: boolean; known: KnownDrive | null;
   status: DriveStatus; message: string; network: boolean;
+  /** step of opening the drive, see STEP */
+  step: number;
+  /** on the home screen: only drives the user added are */
+  added: boolean;
 }
 
 export interface Profile {
@@ -28,7 +32,7 @@ export class Library extends EventEmitter {
   cfg: AppConfig = loadConfig();
   private stacks = new Map<string, DriveStack>();          // by drive id
   private gpuActive = new Map<string, boolean>();             // by drive id
-  private status = new Map<string, { status: DriveStatus; message: string }>(); // by fsUuid
+  private status = new Map<string, { status: DriveStatus; message: string; step: number }>(); // by fsUuid
 
   private stopping = new Set<Promise<void>>(); // stacks of lost drives, still shutting down
   readonly net = new NetworkWatcher(() => Object.values(this.cfg.network));
@@ -47,16 +51,17 @@ export class Library extends EventEmitter {
 
   cards(): DriveCard[] {
     return this.watcher.current.map((d) => {
-      const st = this.status.get(d.fsUuid) || { status: 'idle' as DriveStatus, message: '' };
+      const st = this.status.get(d.fsUuid) || { status: 'idle' as DriveStatus, message: '', step: 0 };
+      const known = this.knownFor(d);
       return {
         fsUuid: d.fsUuid, label: d.label || d.device, device: d.device, sizeBytes: d.sizeBytes, freeBytes: d.freeBytes,
-        mounted: !!d.mountpoint, isPhotoDrive: !!d.layout, known: this.knownFor(d), network: !!d.network, ...st,
+        mounted: !!d.mountpoint, isPhotoDrive: !!d.layout, known, network: !!d.network, added: !!d.network || (!!known && !known.hidden), ...st,
       };
     });
   }
 
-  private setStatus(fsUuid: string, status: DriveStatus, message = '') {
-    this.status.set(fsUuid, { status, message });
+  private setStatus(fsUuid: string, status: DriveStatus, message = '', step = 0) {
+    this.status.set(fsUuid, { status, message, step });
     this.emit('drives', this.cards());
   }
 
@@ -150,6 +155,7 @@ export class Library extends EventEmitter {
   // ---------------- open / set up / close ----------------
   async openDrive(fsUuid: string): Promise<KnownDrive> {
     const d = this.detected(fsUuid);
+    let started: DriveStack | null = null;
     try {
       this.setStatus(fsUuid, 'starting', d.network ? 'Connecting to the network drive…' : 'Mounting the drive…');
       const { mp, layout, net } = await this.attach(d);
@@ -160,33 +166,46 @@ export class Library extends EventEmitter {
         known = { id, name: d.label || 'Photo drive', fsUuids: [d.fsUuid], port: nextFreePort(this.cfg), dataSubdir: layout.dataSubdir, createdAt: new Date().toISOString() };
         this.cfg.drives[id] = known; saveConfig(this.cfg);
       }
+      if (known.hidden) { delete known.hidden; saveConfig(this.cfg); }
       if (this.stacks.has(known.id) && this.stacks.get(known.id)!.mountpoint !== mp) throw new Error('This library is already open from another place. Close it there first.');
-      const stack = new DriveStack(known, mp, net);
-      const { gpu } = await stack.start(this.cfg.stack.gpu, (m) => this.setStatus(fsUuid, 'starting', m));
+      const stack = started = new DriveStack(known, mp, net);
+      const { gpu } = await stack.start(this.cfg.stack.gpu, (m, step) => this.setStatus(fsUuid, 'starting', m, step));
       this.gpuActive.set(known.id, gpu);
+      if (!(await stack.hasAdmin())) throw Object.assign(new Error('Setting up this drive was not finished.'), { code: 'UNFINISHED' });
       this.opened(d, stack);
-      this.setStatus(fsUuid, 'starting', 'Preparing profiles…');
+      this.setStatus(fsUuid, 'starting', 'Preparing profiles…', STEP.profiles);
       await this.ensureCredentials(stack);
       await this.pushSettings(stack).catch((e) => console.error('settings push failed', e));
       this.setStatus(fsUuid, 'open', gpu ? 'GPU acceleration on' : 'Running on CPU');
       return known;
-    } catch (e: any) {
-      this.setStatus(fsUuid, 'error', e.message);
-      throw e;
+    } catch (e: any) { throw await this.failed(fsUuid, started, e); }
+  }
+
+  /** Opening failed: stop what was started, so nothing keeps running behind the user's back. */
+  private async failed(fsUuid: string, stack: DriveStack | null, e: any) {
+    if (stack) {
+      this.stacks.delete(stack.drive.id);
+      this.net.release(stack.mountpoint);
+      await stack.stop().catch(() => undefined);
     }
+    this.setStatus(fsUuid, 'error', e.message);
+    return e;
   }
 
   /** Turns an empty (or non-photo) drive into a photo drive with a fresh library. */
   async setupDrive(fsUuid: string, driveName: string, firstProfileName: string): Promise<KnownDrive> {
     const d = this.detected(fsUuid);
-    this.setStatus(fsUuid, 'starting', 'Preparing the drive…');
+    let started: DriveStack | null = null;
+    this.setStatus(fsUuid, 'starting', d.network ? 'Connecting to the network drive…' : 'Preparing the drive…');
     try {
       const { mp, layout, net } = await this.attach(d);
-      if (layout) throw new Error('This drive already has a photo library.');
-      const id = crypto.randomUUID().slice(0, 8);
-      const known: KnownDrive = { id, name: driveName || d.label || 'Photo drive', fsUuids: [d.fsUuid], port: nextFreePort(this.cfg), dataSubdir: 'immich-data', createdAt: new Date().toISOString() };
+      // a setup that was interrupted left its marker: finish it instead of starting another library
+      const half = layout?.markerId ? this.cfg.drives[layout.markerId] : undefined;
+      if (layout && !half) throw new Error('This drive already has a photo library.');
+      const id = half?.id || crypto.randomUUID().slice(0, 8);
+      const known: KnownDrive = half ? Object.assign(half, { name: driveName || half.name, hidden: undefined }) : { id, name: driveName || d.label || 'Photo drive', fsUuids: [d.fsUuid], port: nextFreePort(this.cfg), dataSubdir: 'immich-data', createdAt: new Date().toISOString() };
       const marker = JSON.stringify({ id, name: known.name, dataSubdir: known.dataSubdir, createdAt: known.createdAt, app: 'Photo Drives' }, null, 2);
-      if (net) {
+      if (half) { /* already there */ } else if (net) {
         await net.writeMarker(known.dataSubdir, marker);
         this.cfg.network[d.fsUuid].layout = { markerId: id, dataSubdir: known.dataSubdir };
       } else {
@@ -194,10 +213,12 @@ export class Library extends EventEmitter {
         fs.writeFileSync(path.join(mp, MARKER), marker);
       }
       this.cfg.drives[id] = known; saveConfig(this.cfg);
-      const stack = new DriveStack(known, mp, net);
-      const { gpu } = await stack.start(this.cfg.stack.gpu, (m) => this.setStatus(fsUuid, 'starting', m));
+      const stack = started = new DriveStack(known, mp, net);
+      const { gpu } = await stack.start(this.cfg.stack.gpu, (m, step) => this.setStatus(fsUuid, 'starting', m, step));
       this.gpuActive.set(id, gpu);
       this.opened(d, stack);
+      if (half && await stack.hasAdmin()) throw new Error('This drive already has a photo library. Use Open instead.');
+      this.setStatus(fsUuid, 'starting', 'Creating your profile…', STEP.profiles);
       const email = 'admin@photodrives.local', password = randomSecret();
       await stack.api.adminSignUp(firstProfileName || 'Me', email, password);
       this.secrets.set(`${id}/admin`, JSON.stringify({ email, password }));
@@ -205,7 +226,7 @@ export class Library extends EventEmitter {
       await this.pushSettings(stack);
       this.setStatus(fsUuid, 'open');
       return known;
-    } catch (e: any) { this.setStatus(fsUuid, 'error', e.message); throw e; }
+    } catch (e: any) { throw await this.failed(fsUuid, started, e); }
   }
 
   async closeDrive(driveId: string) {
@@ -226,6 +247,14 @@ export class Library extends EventEmitter {
     if (k) await this.closeDrive(k.id);
     await ejectVolume(d);
     this.status.delete(fsUuid);
+  }
+
+  /** Takes a plugged-in drive off the home screen until it is added again. Nothing on it is touched. */
+  async hideDrive(driveId: string) {
+    await this.closeDrive(driveId);
+    const k = this.cfg.drives[driveId]; if (!k) return;
+    k.hidden = true; saveConfig(this.cfg);
+    this.emit('drives', this.cards());
   }
 
   isOpen(driveId: string) { return this.stacks.has(driveId); }

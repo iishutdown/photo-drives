@@ -132,6 +132,10 @@ export function hasDatabase(id: string): boolean {
   catch (e: any) { return e.code !== 'ENOENT'; } // unreadable = something is there
 }
 
+/** The steps of opening a drive, in order (shown as a checklist while it opens). */
+export const STEP = { connect: 0, download: 1, database: 2, immich: 3, profiles: 4 } as const;
+export type OnStatus = (message: string, step?: number) => void;
+
 export class DriveStack {
   readonly api: ImmichApi;
   private photosVolume?: string;
@@ -149,32 +153,53 @@ export class DriveStack {
     return compose(this.project, this.paths.compose, ['--env-file', this.paths.env, ...args], { timeoutMs, input, answers });
   }
 
-  async start(wantGpu: boolean, onStatus: (s: string) => void = () => undefined) {
+  async start(wantGpu: boolean, onStatus: OnStatus = () => undefined) {
     const gpu = wantGpu && (await gpuAvailable());
     if (this.net) this.photosVolume = await this.net.dataVolume(this.drive.dataSubdir);
     writeStackFiles(this.drive, this.mountpoint, gpu, undefined, this.photosVolume);
+    onStatus('Checking for Immich (downloaded the first time only)…', STEP.download);
+    await this.c(['pull', '-q'], 3_600_000).catch(() => undefined); // offline is fine if images exist
+    onStatus('Preparing the database…', STEP.database);
     if (!hasDatabase(this.drive.id)) {
       const backup = await this.latestBackup();
-      if (backup) { onStatus('Restoring the library database from the drive backup…'); await this.restore(backup, onStatus); }
+      if (backup) { onStatus('Restoring the library database from the drive backup…', STEP.database); await this.restore(backup, onStatus); }
     }
-    onStatus('Downloading Immich (first time only)…');
-    await this.c(['pull', '-q'], 3_600_000).catch(() => undefined); // offline is fine if images exist
-    onStatus('Starting Immich…');
+    // Immich exits at once if the database doesn't answer yet, which a brand-new one doesn't for a second or two
+    await this.c(['up', '-d', '--remove-orphans', 'database', 'redis']);
+    await this.waitDatabase();
+    onStatus('Starting Immich…', STEP.immich);
     await this.c(['up', '-d', '--remove-orphans']);
     await this.waitReady(onStatus);
     this.startWatchdog(() => console.warn('restarted the AI container (it was unhealthy)'));
     return { gpu };
   }
 
-  async waitReady(onStatus: (s: string) => void, timeoutMs = 240_000) {
+  /** Waits for Postgres over TCP: while it sets itself up the first time it only answers on its socket, then restarts. */
+  private async waitDatabase() {
+    for (let i = 0; i < 90; i++) {
+      try { await this.c(['exec', '-T', 'database', 'pg_isready', '-h', '127.0.0.1', '-U', 'immich']); return; }
+      catch { await new Promise((r) => setTimeout(r, 1000)); }
+    }
+    throw new Error('The library database did not start. Try again.');
+  }
+
+  async waitReady(onStatus: OnStatus, timeoutMs = 240_000) {
     const t0 = Date.now();
+    let restarts = 0;
     while (Date.now() - t0 < timeoutMs) {
       if (await this.api.ping()) return;
-      onStatus(`Starting Immich… ${Math.round((Date.now() - t0) / 1000)}s`);
+      const state = (await docker(['inspect', '--format', '{{.State.Status}}', `${this.project}-immich-server-1`]).catch(() => '')).trim();
+      if (state === 'exited' || state === 'dead') { // it crashed: waiting longer would not help
+        if (++restarts > 3) break;
+        onStatus('Immich stopped, starting it again…', STEP.immich);
+        await this.c(['up', '-d', 'immich-server']).catch(() => undefined);
+      }
       await new Promise((r) => setTimeout(r, 1500));
     }
-    const logs = await this.c(['logs', '--tail', '30', 'immich-server']).catch(() => '');
-    throw new Error('Immich did not start in time.\n' + logs.slice(-1500));
+    const logs = await this.c(['logs', '--tail', '200', 'immich-server']).catch(() => '');
+    const file = path.join(this.paths.dir, 'start-error.log');
+    try { fs.writeFileSync(file, logs); } catch { /* only for troubleshooting */ }
+    throw new Error(`${restarts > 3 ? 'Immich keeps stopping while it starts.' : 'Immich did not start in time.'} Try again. The technical details are in ${file}`);
   }
 
   private watchdog: NodeJS.Timeout | null = null;
@@ -200,6 +225,9 @@ export class DriveStack {
   async canReadPhotos() {
     return this.c(['exec', '-T', 'immich-server', 'stat', '-f', '/data'], 20_000).then(() => true, () => false);
   }
+
+  /** False for a library whose setup was interrupted before its first profile was made. */
+  async hasAdmin() { return Number((await this.psql(`select count(*) from "user" where "isAdmin";`)).trim()) > 0; }
 
   psql(sql: string) {
     return this.c(['exec', '-T', 'database', 'psql', '-U', 'immich', '-d', 'immich', '-At', '-c', sql], 60_000);
@@ -230,7 +258,7 @@ export class DriveStack {
   }
 
   /** Restores an Immich database backup (from the drive) into an empty laptop database. */
-  async restore(file: string, onStatus: (s: string) => void) {
+  async restore(file: string, onStatus: OnStatus) {
     if (hasDatabase(this.drive.id)) throw new Error('Refusing to restore: this drive already has a database on this computer.');
     try { await this.loadBackup(file, onStatus); }
     catch (e) {
@@ -241,16 +269,10 @@ export class DriveStack {
     }
   }
 
-  private async loadBackup(file: string, onStatus: (s: string) => void) {
+  private async loadBackup(file: string, onStatus: OnStatus) {
     await this.c(['up', '-d', 'database']);
-    // over TCP: while Postgres sets itself up the first time it only answers on its socket, then restarts
-    let ready = false;
-    for (let i = 0; i < 90 && !ready; i++) {
-      try { await this.c(['exec', '-T', 'database', 'pg_isready', '-h', '127.0.0.1', '-U', 'immich']); ready = true; }
-      catch { await new Promise((r) => setTimeout(r, 1000)); }
-    }
-    if (!ready) throw new Error('The database did not start, so the backup was not restored.');
-    onStatus('Restoring database…');
+    await this.waitDatabase();
+    onStatus('Restoring the library database from the drive backup…', STEP.database);
     // the server image has gzip; stream the dump through it into psql (Immich's documented restore)
     const script = `gunzip --stdout "/data/backups/${file}" | sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g"`;
     await dockerPipe(

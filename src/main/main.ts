@@ -92,6 +92,7 @@ app.whenReady().then(() => {
   handle('drives:open', async (fsUuid: string) => { const k = await lib.openDrive(fsUuid); await autoPhone(k.id); return k; });
   handle('drives:setup', async (fsUuid: string, name: string, profile: string) => { const k = await lib.setupDrive(fsUuid, name, profile); await autoPhone(k.id); return k; });
   handle('drives:close', async (id: string) => { closeView(); if (phone.driveId === id) await phone.stop(); await lib.closeDrive(id); });
+  handle('drives:hide', async (id: string) => { if (phone.driveId === id) await phone.stop(); await lib.hideDrive(id); });
   handle('drives:eject', async (fsUuid: string) => { closeView(); await phone.stop(); await lib.ejectDrive(fsUuid); });
 
   handle('net:discover', () => discover());
