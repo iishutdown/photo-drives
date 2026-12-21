@@ -154,8 +154,20 @@ export class Library extends EventEmitter {
   }
 
   private context(choice?: Choice): OpenContext {
-    return { me: this.cfg.computerId, choice, remember: (d) => { this.cfg.drives[d.id] = d; saveConfig(this.cfg); } };
+    return { me: this.cfg.computerId, choice, remember: (d) => { this.cfg.drives[d.id] = d; saveConfig(this.cfg); }, usePort: (d, port) => this.usePort(d, port) };
   }
+
+  private usePort(drive: KnownDrive, port: number) {
+    if (drive.port === port) return;
+    const other = Object.values(this.cfg.drives).find((k) => k.id !== drive.id && k.port === port);
+    const busy = other && this.cards().some((c) => c.known?.id === other.id && ['starting', 'open', 'stopping'].includes(c.status));
+    if (busy) return; // both are open at once: this one keeps its own port for now
+    drive.port = port;
+    if (other) other.port = nextFreePort(this.cfg);
+  }
+
+  /** A phone signed in to this drive: keep that when the drive is used on another computer. */
+  phoneSignedIn(driveId: string) { const s = this.stacks.get(driveId); if (s) s.phoneSignedIn = true; }
 
   /** PINs of a drive's profiles, by user id. They are saved on the drive with the library. */
   private pinsOf(driveId: string) {

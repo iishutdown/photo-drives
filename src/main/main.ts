@@ -84,7 +84,7 @@ app.whenReady().then(() => {
   const watcher = new DriveWatcher();
   lib = new Library(watcher, new SecretStore(safeStorage));
   lib.on('drives', (cards) => win?.webContents.send('drives', cards));
-  phone = new PhoneShare({ login: async (d, u, pin) => (await lib.openProfile(d, u, pin)).token });
+  phone = new PhoneShare({ login: async (d, u, pin) => (await lib.openProfile(d, u, pin)).token, signedIn: (d) => lib.phoneSignedIn(d) });
   lib.on('drive-lost', (id, network) => { closeView(); if (phone.driveId === id) phone.stop(); win?.webContents.send('drive-lost', id, network); });
   lib.on('notice', (m) => { if (quitting) problems.push(m); });
   watcher.start();

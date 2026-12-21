@@ -19,7 +19,12 @@ export interface SaveInfo {
   openBy: { id: string; name: string; since: string } | null;
   /** profile PINs (scrypt hashes) by user id, so a PIN also counts on the next computer */
   pins: Record<string, PinRecord>;
+  /** the library's port, the same on every computer so that phones keep their address; see libraryPort */
+  port?: LibraryPort;
 }
+
+/** `since` is when the computer that chose the port first used the drive: the oldest choice counts. */
+export interface LibraryPort { port: number; since: string }
 
 /** What this computer remembers about its own copy. */
 export interface SyncState { saveId: string; clean: boolean }
@@ -39,6 +44,13 @@ export function parseInfo(text: string | null): SaveInfo | null {
     if (typeof i.saveId !== 'string') return null;
     return { savedAt: null, computer: '', assets: -1, openBy: null, ...i, pins: i.pins && typeof i.pins === 'object' ? i.pins : {} };
   } catch { return null; }
+}
+
+/** The port to use for a library: the one saved on the drive, unless this computer has known the drive for longer. */
+export function libraryPort(own: { port: number; createdAt: string }, info: SaveInfo | null): LibraryPort {
+  const p = info?.port;
+  const valid = p && Number.isInteger(p.port) && p.port >= 1024 && p.port < 50_000 && typeof p.since === 'string';
+  return valid && p.since <= own.createdAt ? p : { port: own.port, since: own.createdAt };
 }
 
 /** Date in the name of one of Immich's own backups, e.g. immich-db-backup-20261221T020000-v4.0.0-pg18.sql.gz */

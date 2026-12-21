@@ -3,10 +3,10 @@
 // The QR code holds a one-time link; opening it logs the phone in as the chosen
 // profile (no password typed, none in the link) and lands on the Immich timeline.
 import * as http from 'node:http';
+import * as dgram from 'node:dgram';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 
 export const PHONE_PORT_OFFSET = 6000; // drive on 2283 -> phones use 8283
 
@@ -15,16 +15,18 @@ export interface LoginGrant { driveId: string; userId: string; name: string; nee
 export interface PhoneShareDeps {
   /** logs the profile in (checking the PIN if one is set) and returns an Immich access token */
   login(driveId: string, userId: string, pin?: string): Promise<string>;
+  /** a phone signed in, with the QR code or in the Immich app */
+  signedIn?(driveId: string): void;
 }
 
-export function lanAddress(): string | null {
-  if (process.platform === 'linux') {
-    try {
-      const out = execFileSync('ip', ['route', 'get', '1.1.1.1'], { encoding: 'utf8' });
-      const m = / src (\d+\.\d+\.\d+\.\d+)/.exec(out);
-      if (m) return m[1];
-    } catch { /* fall through */ }
-  }
+/** This computer's address on the network that leads to the internet: the one a phone on the Wi-Fi can reach. */
+export async function lanAddress(): Promise<string | null> {
+  const s = dgram.createSocket('udp4');
+  try { // "connecting" UDP sends nothing, it only makes the system choose the adapter
+    await new Promise<void>((resolve, reject) => { s.once('error', reject); s.connect(53, '1.1.1.1', resolve); });
+    const a = s.address().address;
+    if (net.isIPv4(a) && a !== '0.0.0.0') return a;
+  } catch { /* no internet: look at the adapters */ } finally { s.close(); }
   for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
     if (/^(vEthernet|docker|br-|virbr|VirtualBox|VMware|Loopback|Tailscale|ZeroTier)/i.test(name)) continue; // not the Wi-Fi a phone is on
     for (const a of addrs || []) if (a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.')) return a.address;
@@ -57,7 +59,7 @@ export class PhoneShare {
   async start(driveId: string, immichPort: number, listenPort = immichPort + PHONE_PORT_OFFSET): Promise<void> {
     if (this.server && this.driveId === driveId) return;
     await this.stop();
-    const host = lanAddress();
+    const host = await lanAddress();
     if (!host) throw new Error('This computer is not connected to a network.');
     const target = { host: '127.0.0.1', port: immichPort };
     const server = http.createServer((req, res) => this.handle(req, res, target));
@@ -102,7 +104,9 @@ export class PhoneShare {
     if (url.pathname === '/phone-login') return this.phoneLogin(req, res, url);
     // Host is passed through unchanged: Immich v4 rejects cookie requests whose Origin
     // doesn't match the Host the browser used.
+    const login = req.method === 'POST' && url.pathname === '/api/auth/login';
     const fwd = http.request({ ...target, method: req.method, path: req.url, headers: req.headers }, (up) => {
+      if (login && up.statusCode! < 300 && this.driveId) this.deps.signedIn?.(this.driveId);
       res.writeHead(up.statusCode || 502, up.headers);
       up.pipe(res);
     });
@@ -132,6 +136,7 @@ export class PhoneShare {
     try {
       const token = await this.deps.login(g.driveId, g.userId, pin);
       this.grants.delete(t); // single use
+      this.deps.signedIn?.(g.driveId);
       const age = 400 * 86400;
       res.writeHead(302, {
         location: '/photos',

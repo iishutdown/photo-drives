@@ -8,7 +8,7 @@ import { RunOpts, compose, docker, dockerPipe, gpuAvailable } from './docker';
 import { engineDriveDir, enginePath, engineSh, mountLetter, onWindows, unmountLetter } from './engine';
 import { ImmichApi } from './immich';
 import { NetMount } from './network';
-import { Choice, SAVE_DIR, SAVE_FILE, SAVE_INFO, SaveInfo, decideSource, parseInfo } from './save';
+import { Choice, SAVE_DIR, SAVE_FILE, SAVE_INFO, SaveInfo, decideSource, libraryPort, parseInfo } from './save';
 import { KnownDrive, PinRecord, driveDir, randomSecret } from './store';
 
 export const IMMICH_VERSION = 'v4.0.0';
@@ -161,14 +161,16 @@ const FINGERPRINT = `select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0) 
   where relname not in ('session', 'session_sync_checkpoint', 'system_metadata', 'version_history');`;
 
 /** What the stack needs to know about this computer and the user's answer, to open a library. */
-export interface OpenContext { me: string; choice?: Choice; remember: (d: KnownDrive) => void }
+export interface OpenContext { me: string; choice?: Choice; remember: (d: KnownDrive) => void;
+  /** gives the drive this port, or another one if it is in use right now */
+  usePort: (d: KnownDrive, port: number) => void }
 
 /** The steps of opening a drive, in order (shown as a checklist while it opens). */
 export const STEP = { connect: 0, download: 1, database: 2, immich: 3, profiles: 4 } as const;
 export type OnStatus = (message: string, step?: number) => void;
 
 export class DriveStack {
-  readonly api: ImmichApi;
+  api: ImmichApi;
   private photosVolume?: string;
   /** `net` is set when the drive is shared on the network instead of plugged in */
   constructor(public drive: KnownDrive, public mountpoint: string, private net?: NetMount) {
@@ -202,6 +204,9 @@ export class DriveStack {
     const hasPhotos = !hasDb && !info?.saveId && !backup && await this.hasPhotos();
     const source = decideSource({ hasDb, sync: this.drive.sync, info, backup, hasPhotos, me: ctx.me, choice: ctx.choice });
 
+    const port = libraryPort(this.drive, info);
+    ctx.usePort(this.drive, port.port);
+    this.api = new ImmichApi(`http://127.0.0.1:${this.drive.port}`);
     await writeStackFiles(this.drive, this.mountpoint, gpu, undefined, this.photosVolume);
     onStatus('Checking for Immich (downloaded the first time only)…', STEP.download);
     await this.c(['pull', '-q'], 3_600_000).catch(() => undefined); // offline is fine if images exist
@@ -222,7 +227,7 @@ export class DriveStack {
     await this.c(['up', '-d', '--remove-orphans', 'database', 'redis']);
     await this.waitDatabase();
     await this.writeInfo({
-      saveId: '', savedAt: null, computer: '', assets: -1, pins: {}, ...info,
+      saveId: '', savedAt: null, computer: '', assets: -1, pins: {}, ...info, port,
       openBy: { id: ctx.me, name: os.hostname(), since: new Date().toISOString() },
     });
     onStatus('Starting Immich…', STEP.immich);
@@ -248,6 +253,8 @@ export class DriveStack {
   private baseId = '';                       // the save this computer's database started from, '' if none
   private baseline: string | null = null;    // the change counter when the drive was opened
   private lastInfo: SaveInfo | null = null;
+  /** set when a phone signed in: its sign-in is in the database, and has to reach the other computers too */
+  phoneSignedIn = false;
 
   private async readInfo(): Promise<SaveInfo | null> {
     if (this.net) return parseInfo(await this.net.readText(path.posix.join(this.drive.dataSubdir, SAVE_INFO)));
@@ -287,7 +294,7 @@ export class DriveStack {
       await this.c(['stop', '-t', '30', 'immich-server', 'immich-machine-learning'], 120_000);
       const now = (await this.psql(FINGERPRINT)).trim();
       let info = this.lastInfo!;
-      if (!info.saveId || info.saveId !== this.baseId || this.baseline === null || now !== this.baseline) {
+      if (this.phoneSignedIn || !info.saveId || info.saveId !== this.baseId || this.baseline === null || now !== this.baseline) {
         onStatus('Saving your library on the drive…');
         const assets = await this.dump();
         info = { ...info, saveId: crypto.randomUUID(), savedAt: new Date().toISOString(), computer: os.hostname(), assets };

@@ -231,6 +231,40 @@ test('which copy of the library opens', async () => {
   assert.equal(backupDate('immich-db-backup-20261221T020000-v4.0.0-pg18.sql.gz'), '2026-12-21T02:00:00');
 });
 
+test('a library keeps the port of the computer that knew it first', async () => {
+  const { libraryPort, parseInfo } = await import('../main/save');
+  const linux = { port: 2284, createdAt: '2026-12-20T10:00:00.000Z' }, pc = { port: 2286, createdAt: '2026-12-21T10:00:00.000Z' };
+  const saved = (port: unknown) => parseInfo(JSON.stringify({ saveId: 's', port }));
+  assert.equal(libraryPort(pc, null).port, 2286);
+  const byPc = libraryPort(pc, saved(undefined));
+  const byLinux = libraryPort(linux, saved(byPc)); // the PC wrote its own first: the older one still wins
+  assert.equal(byLinux.port, 2284);
+  assert.deepEqual(libraryPort(pc, saved(byLinux)), byLinux);
+  for (const port of [80, 2284.5, '2284', 60000]) assert.equal(libraryPort(pc, saved({ port, since: '2020' })).port, 2286);
+});
+
+test('a phone signing in through the proxy is noticed, a refused one is not', async () => {
+  const http = await import('node:http');
+  const { PhoneShare } = await import('../main/phone');
+  const immich = http.createServer((q, r) => { r.statusCode = q.headers['x-good'] ? 201 : 401; r.end('{}'); });
+  await new Promise<void>((r) => immich.listen(0, '127.0.0.1', r));
+  const seen: string[] = [];
+  const phone = new PhoneShare({ login: async () => 'token', signedIn: (d) => seen.push(d) });
+  const port = (immich.address() as any).port, listen = 18283;
+  await phone.start('d1', port, listen);
+  try {
+    const send = (path: string, headers = {}) => fetch(`http://127.0.0.1:${listen}${path}`, { method: 'POST', headers, redirect: 'manual' });
+    await send('/api/auth/login');
+    await send('/api/assets', { 'x-good': '1' });
+    assert.deepEqual(seen, []);
+    assert.equal((await send('/api/auth/login', { 'x-good': '1' })).status, 201);
+    assert.deepEqual(seen, ['d1']);
+    const url = new URL(phone.createLink('u', 'Me', false).url);
+    assert.equal((await fetch(`http://127.0.0.1:${listen}${url.pathname}${url.search}`, { redirect: 'manual' })).status, 302);
+    assert.deepEqual(seen, ['d1', 'd1']);
+  } finally { await phone.stop(); immich.close(); }
+});
+
 test('windows: shares listed by smbclient', async () => {
   const { parseSmbShares } = await import('../main/network');
   assert.deepEqual(parseSmbShares('Disk|usb disk|x\nDisk|C$|\nIPC|IPC$|\nDisk|Films|\n', false), ['Films', 'usb disk']);
