@@ -41,6 +41,33 @@ export async function docker(args: string[], opts: RunOpts = {}): Promise<string
   });
 }
 
+/**
+ * Pipes one docker command's output straight into another's input, without holding it in
+ * memory (a database dump is bigger than the longest string Node allows, 512 MB).
+ */
+export async function dockerPipe(from: string[], to: string[], timeoutMs: number): Promise<void> {
+  const sg = await detect();
+  const start = (args: string[], stdio: any) => sg
+    ? spawn('sg', ['docker', '-c', ['docker', ...args].map(q).join(' ')], { stdio })
+    : spawn('docker', args, { stdio });
+  const a = start(from, ['ignore', 'pipe', 'pipe']);
+  const b = start(to, ['pipe', 'ignore', 'pipe']);
+  const kill = () => { a.kill('SIGTERM'); b.kill('SIGTERM'); };
+  const t = setTimeout(kill, timeoutMs);
+  const done = (p: typeof a, args: string[]) => new Promise<void>((resolve, reject) => {
+    let err = '';
+    p.stderr!.on('data', (d) => (err = (err + d).slice(-4000)));
+    p.on('error', reject);
+    p.on('close', (code) => code === 0 ? resolve()
+      : reject(new Error(`docker ${args.slice(0, 3).join(' ')} failed: ${err.trim().slice(-800)}`)));
+  });
+  b.stdin!.on('error', () => undefined); // the exit code of b tells the real story
+  a.stdout!.pipe(b.stdin!);
+  try { await Promise.all([done(a, from), done(b, to)]); }
+  catch (e) { kill(); throw e; }
+  finally { clearTimeout(t); }
+}
+
 export const compose = (project: string, file: string, args: string[], opts: RunOpts = {}) =>
   docker(['compose', '-p', project, '-f', file, ...args], opts);
 

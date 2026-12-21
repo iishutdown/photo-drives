@@ -2,7 +2,7 @@
 // photos from the drive at /data (exactly like the original TrueNAS install).
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { compose, docker, gpuAvailable } from './docker';
+import { compose, docker, dockerPipe, gpuAvailable } from './docker';
 import { ImmichApi } from './immich';
 import { KnownDrive, driveDir, randomSecret } from './store';
 
@@ -212,17 +212,38 @@ export class DriveStack {
   /** Restores an Immich database backup (from the drive) into an empty laptop database. */
   async restore(file: string, onStatus: (s: string) => void) {
     if (hasDatabase(this.drive.id)) throw new Error('Refusing to restore: this drive already has a database on this computer.');
+    try { await this.loadBackup(file, onStatus); }
+    catch (e) {
+      // a half-filled database would count as "has a database" next time: set it aside so a retry starts clean
+      await this.c(['down', '-t', '30'], 120_000).catch(() => undefined);
+      fs.renameSync(this.paths.postgres, `${this.paths.postgres}.failed-restore-${Date.now()}`);
+      throw e;
+    }
+  }
+
+  private async loadBackup(file: string, onStatus: (s: string) => void) {
     await this.c(['up', '-d', 'database']);
-    for (let i = 0; i < 60; i++) {
-      try { await this.c(['exec', '-T', 'database', 'pg_isready', '-U', 'immich']); break; }
+    // over TCP: while Postgres sets itself up the first time it only answers on its socket, then restarts
+    let ready = false;
+    for (let i = 0; i < 90 && !ready; i++) {
+      try { await this.c(['exec', '-T', 'database', 'pg_isready', '-h', '127.0.0.1', '-U', 'immich']); ready = true; }
       catch { await new Promise((r) => setTimeout(r, 1000)); }
     }
+    if (!ready) throw new Error('The database did not start, so the backup was not restored.');
     onStatus('Restoring database…');
     const rel = path.relative(this.dataPath, file).split(path.sep).join('/');
     // the server image has gzip; stream the dump through it into psql (Immich's documented restore)
     const script = `gunzip --stdout "/data/${rel}" | sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g"`;
-    const sql = await docker(['run', '--rm', '-v', `${this.dataPath}:/data:ro`, '--entrypoint', 'sh',
-      `ghcr.io/immich-app/immich-server:${IMMICH_VERSION}`, '-c', script], { timeoutMs: 1_800_000 });
-    await this.c(['exec', '-T', 'database', 'psql', '-U', 'immich', '-d', 'postgres', '-v', 'ON_ERROR_STOP=0', '-q'], 3_600_000, sql);
+    await dockerPipe(
+      ['run', '--rm', '-v', `${this.dataPath}:/data:ro`, '--entrypoint', 'sh', `ghcr.io/immich-app/immich-server:${IMMICH_VERSION}`, '-c', script],
+      ['compose', '-p', this.project, '-f', this.paths.compose, '--env-file', this.paths.env,
+        'exec', '-T', 'database', 'psql', '-U', 'immich', '-d', 'postgres', '-v', 'ON_ERROR_STOP=0', '-q'],
+      3_600_000);
+    // the dump also brings back the old database password; put this computer's own one back
+    const pw = readEnv(this.paths.env).DB_PASSWORD;
+    await this.c(['exec', '-T', 'database', 'psql', '-U', 'immich', '-d', 'postgres', '-q', '-v', 'ON_ERROR_STOP=1'], 60_000,
+      `ALTER ROLE immich WITH PASSWORD '${pw.replace(/'/g, "''")}';\n`);
+    const photos = Number((await this.psql('select count(*) from asset;')).trim());
+    if (!(photos >= 0)) throw new Error('The backup did not restore correctly.');
   }
 }
