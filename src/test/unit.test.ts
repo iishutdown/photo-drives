@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { parseLsblk, inspectMount } from '../main/drives';
 import { deepMerge, hashPin, checkPin } from '../main/store';
 import { renderCompose } from '../main/stack';
+import { docker } from '../main/docker';
 
 test('lsblk: system disk excluded, usb partition included', () => {
   const j = JSON.stringify({ blockdevices: [
@@ -81,4 +82,13 @@ test('easy passwords and tuning migration', async () => {
   assert.equal(c.tuned, st.TUNING_VERSION);
   assert.equal((c.immichSettings as any).trash.days, 60);           // user choices kept
   assert.equal((c.immichSettings as any).job.smartSearch.concurrency, 4);
+});
+
+test('docker answers each question when it appears', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pd-'));
+  fs.writeFileSync(path.join(dir, 'docker'), '#!/bin/sh\n[ "$1" = info ] && exit 0\nprintf "Password? "; read a; sleep 0.2; printf "Sessions? "; read b; echo "got [$a] [$b]"\n', { mode: 0o755 });
+  const old = process.env.PATH; process.env.PATH = `${dir}:${old}`;
+  t.after(() => { process.env.PATH = old; });
+  const out = await docker(['x'], { timeoutMs: 5000, answers: [{ when: /Password/, send: '\n' }, { when: /Sessions/, send: 'n\n' }] });
+  assert.match(out, /got \[\] \[n\]/);
 });

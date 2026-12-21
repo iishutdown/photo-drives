@@ -20,7 +20,11 @@ async function detect(): Promise<boolean> {
   return useSg;
 }
 
-export interface RunOpts { input?: string; timeoutMs?: number; cwd?: string }
+export interface RunOpts {
+  input?: string; timeoutMs?: number; cwd?: string;
+  /** answers for a command that asks questions: each is sent once, when its question shows up in the output */
+  answers?: { when: RegExp; send: string }[];
+}
 
 /** docker <args>, returns stdout. */
 export async function docker(args: string[], opts: RunOpts = {}): Promise<string> {
@@ -28,15 +32,25 @@ export async function docker(args: string[], opts: RunOpts = {}): Promise<string
   const [cmd, argv] = sg ? ['sg', ['docker', '-c', ['docker', ...args].map(q).join(' ')]] : ['docker', args];
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, argv as string[], { cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'] });
-    let out = '', err = '';
-    const t = opts.timeoutMs ? setTimeout(() => p.kill('SIGTERM'), opts.timeoutMs) : null;
-    p.stdout.on('data', (d) => (out += d));
+    let out = '', err = '', timedOut = false;
+    const pending = [...(opts.answers || [])];
+    const t = opts.timeoutMs ? setTimeout(() => { timedOut = true; p.kill('SIGTERM'); }, opts.timeoutMs) : null;
+    p.stdout.on('data', (d) => {
+      out += d;
+      for (const a of pending.filter((x) => x.when.test(out))) {
+        pending.splice(pending.indexOf(a), 1);
+        p.stdin.write(a.send);
+        if (!pending.length) p.stdin.end();
+      }
+    });
     p.stderr.on('data', (d) => (err += d));
     p.on('error', reject);
     p.on('close', (code) => {
       if (t) clearTimeout(t);
-      code === 0 ? resolve(out) : reject(Object.assign(new Error(`docker ${args.slice(0, 3).join(' ')} failed: ${err.trim().slice(-800)}`), { stderr: err, code }));
+      code === 0 ? resolve(out) : reject(Object.assign(new Error(`docker ${args.slice(0, 3).join(' ')} failed: ${timedOut ? 'it took too long and was stopped. ' : ''}${err.trim().slice(-800)}`), { stderr: err, code }));
     });
+    p.stdin.on('error', () => undefined); // the command may end before reading everything
+    if (opts.answers?.length) return;
     if (opts.input !== undefined) p.stdin.end(opts.input); else p.stdin.end();
   });
 }

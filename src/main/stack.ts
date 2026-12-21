@@ -2,7 +2,7 @@
 // photos from the drive at /data (exactly like the original TrueNAS install).
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { compose, docker, dockerPipe, gpuAvailable } from './docker';
+import { RunOpts, compose, docker, dockerPipe, gpuAvailable } from './docker';
 import { ImmichApi } from './immich';
 import { KnownDrive, driveDir, randomSecret } from './store';
 
@@ -137,8 +137,8 @@ export class DriveStack {
   get paths() { return stackPaths(this.drive.id); }
   get dataPath() { return path.join(this.mountpoint, this.drive.dataSubdir); }
 
-  private c(args: string[], timeoutMs = 600_000, input?: string) {
-    return compose(this.project, this.paths.compose, ['--env-file', this.paths.env, ...args], { timeoutMs, input });
+  private c(args: string[], timeoutMs = 600_000, input?: string, answers?: RunOpts['answers']) {
+    return compose(this.project, this.paths.compose, ['--env-file', this.paths.env, ...args], { timeoutMs, input, answers });
   }
 
   async start(wantGpu: boolean, onStatus: (s: string) => void = () => undefined) {
@@ -194,7 +194,10 @@ export class DriveStack {
   async resetAdminPassword(): Promise<{ email: string; password: string }> {
     const email = (await this.psql(`select email from "user" where "isAdmin" and "deletedAt" is null order by "createdAt" limit 1;`)).trim();
     if (!email) throw new Error('This library has no admin account.');
-    const out = await this.c(['exec', '-T', 'immich-server', 'immich-admin', 'reset-admin-password'], 60_000, '\n');
+    const out = await this.c(['exec', '-T', 'immich-server', 'immich-admin', 'reset-admin-password'], 60_000, undefined, [
+      { when: /choose a new password/i, send: '\n' },              // empty = Immich makes a random one
+      { when: /invalidate existing sessions/i, send: 'n\n' },     // new in v4; keep phones signed in
+    ]);
     const m = /password has been updated to:?\s*(\S+)/i.exec(out) || /new password[^:]*:\s*(\S+)/i.exec(out);
     if (!m) throw new Error('Could not read the new admin password from immich-admin:\n' + out.slice(-500));
     return { email, password: m[1] };
