@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { DriveWatcher } from './drives';
 import { discover, listShares, parseAddress } from './network';
 import { Library } from './library';
+import { engineState, restartWindows, setupEngine, stopEngine } from './engine';
 import { SecretStore } from './secrets';
 import { PhoneShare } from './phone';
 import * as QRCode from 'qrcode';
@@ -66,6 +67,8 @@ function createWindow() {
   win.on('resize', layoutView);
   // Quitting continues after the window is gone (stopping Immich reports its status):
   // forget the window so nothing talks to a destroyed one and aborts the shutdown.
+  // Closing saves the library on the drive first: keep the window, so it can show that this is happening.
+  win.on('close', (e) => { if (!quitting && lib?.anyOpen) { e.preventDefault(); app.quit(); } });
   win.on('closed', () => { win = null; closeView(); });
   win.loadFile(path.join(__dirname, '../../src/renderer/index.html'));
 }
@@ -73,7 +76,7 @@ function createWindow() {
 function handle(channel: string, fn: (...a: any[]) => any) {
   ipcMain.handle(channel, async (_e, ...args) => {
     try { return { ok: true, value: await fn(...args) }; }
-    catch (e: any) { return { ok: false, error: e.message, code: e.code }; }
+    catch (e: any) { return { ok: false, error: e.message, code: e.code, info: e.info }; }
   });
 }
 
@@ -83,6 +86,7 @@ app.whenReady().then(() => {
   lib.on('drives', (cards) => win?.webContents.send('drives', cards));
   phone = new PhoneShare({ login: async (d, u, pin) => (await lib.openProfile(d, u, pin)).token });
   lib.on('drive-lost', (id, network) => { closeView(); if (phone.driveId === id) phone.stop(); win?.webContents.send('drive-lost', id, network); });
+  lib.on('notice', (m) => { if (quitting) problems.push(m); });
   watcher.start();
   lib.net.start();
 
@@ -92,7 +96,10 @@ app.whenReady().then(() => {
     if (lib.cfg.stack.phoneAlwaysOn && d && !phone.active) await phone.start(driveId, d.port).catch((e) => console.error('phone share', e));
     win?.webContents.send('phone-state', phone.active);
   };
-  handle('drives:open', async (fsUuid: string) => { const k = await lib.openDrive(fsUuid); await autoPhone(k.id); return k; });
+  handle('engine:state', () => engineState());
+  handle('engine:setup', () => setupEngine((m) => win?.webContents.send('engine-progress', m)));
+  handle('engine:restart', () => restartWindows(process.execPath));
+  handle('drives:open', async (fsUuid: string, choice?: 'drive' | 'local') => { const k = await lib.openDrive(fsUuid, choice); await autoPhone(k.id); return k; });
   handle('drives:setup', async (fsUuid: string, name: string, profile: string) => { const k = await lib.setupDrive(fsUuid, name, profile); await autoPhone(k.id); return k; });
   handle('drives:close', async (id: string) => { closeView(); if (phone.driveId === id) await phone.stop(); await lib.closeDrive(id); });
   handle('drives:hide', async (id: string) => { if (phone.driveId === id) await phone.stop(); await lib.hideDrive(id); });
@@ -161,10 +168,14 @@ app.whenReady().then(() => {
 });
 
 let quitting = false;
+const problems: string[] = []; // what went wrong while quitting
 app.on('before-quit', (e) => {
   if (quitting) return;
   e.preventDefault(); quitting = true;
   closeView();
-  Promise.resolve(phone?.stop()).then(() => lib.closeAll()).finally(() => app.exit(0));
+  if (lib?.anyOpen) win?.webContents.send('quitting');
+  Promise.resolve(phone?.stop()).then(() => lib?.closeAll()).then(stopEngine)
+    .catch((err) => console.error('quit', err))
+    .finally(() => { if (problems.length) dialog.showErrorBox('Photo Drives', problems.join('\n\n')); app.exit(0); });
 });
 app.on('window-all-closed', () => app.quit());

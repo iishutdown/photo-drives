@@ -4,7 +4,8 @@ import * as path from 'node:path';
 import { EventEmitter } from 'node:events';
 import * as crypto from 'node:crypto';
 import { DetectedDrive, DriveWatcher, MARKER, ejectVolume, mountVolume, inspectMount } from './drives';
-import { DriveStack, STEP } from './stack';
+import { DriveStack, OpenContext, STEP } from './stack';
+import { Choice } from './save';
 import { NetError, NetMount, NetworkDrive, NetworkWatcher, parseAddress, sameShare } from './network';
 import { ImmichApi, ImmichUser } from './immich';
 import { SecretStore } from './secrets';
@@ -152,8 +153,23 @@ export class Library extends EventEmitter {
     if (d.network) this.net.use(d.fsUuid, () => stack.canReadPhotos());
   }
 
+  private context(choice?: Choice): OpenContext {
+    return { me: this.cfg.computerId, choice, remember: (d) => { this.cfg.drives[d.id] = d; saveConfig(this.cfg); } };
+  }
+
+  /** PINs of a drive's profiles, by user id. They are saved on the drive with the library. */
+  private pinsOf(driveId: string) {
+    return Object.fromEntries(Object.entries(this.cfg.pins).filter(([k]) => k.startsWith(`${driveId}/`)).map(([k, v]) => [k.slice(driveId.length + 1), v]));
+  }
+  private usePins(driveId: string, pins: ReturnType<Library['pinsOf']>) {
+    for (const k of Object.keys(this.cfg.pins)) if (k.startsWith(`${driveId}/`)) delete this.cfg.pins[k];
+    for (const [user, rec] of Object.entries(pins)) this.cfg.pins[`${driveId}/${user}`] = rec;
+    saveConfig(this.cfg);
+  }
+
   // ---------------- open / set up / close ----------------
-  async openDrive(fsUuid: string): Promise<KnownDrive> {
+  /** `choice` answers the question of an AskError from an earlier try. */
+  async openDrive(fsUuid: string, choice?: Choice): Promise<KnownDrive> {
     const d = this.detected(fsUuid);
     let started: DriveStack | null = null;
     try {
@@ -169,13 +185,15 @@ export class Library extends EventEmitter {
       if (known.hidden) { delete known.hidden; saveConfig(this.cfg); }
       if (this.stacks.has(known.id) && this.stacks.get(known.id)!.mountpoint !== mp) throw new Error('This library is already open from another place. Close it there first.');
       const stack = started = new DriveStack(known, mp, net);
-      const { gpu } = await stack.start(this.cfg.stack.gpu, (m, step) => this.setStatus(fsUuid, 'starting', m, step));
+      const { gpu, pins } = await stack.start(this.cfg.stack.gpu, this.context(choice), (m, step) => this.setStatus(fsUuid, 'starting', m, step));
+      if (pins) this.usePins(known.id, pins); // before any profile can be shown
       this.gpuActive.set(known.id, gpu);
       if (!(await stack.hasAdmin())) throw Object.assign(new Error('Setting up this drive was not finished.'), { code: 'UNFINISHED' });
       this.opened(d, stack);
       this.setStatus(fsUuid, 'starting', 'Preparing profiles…', STEP.profiles);
       await this.ensureCredentials(stack);
       await this.pushSettings(stack).catch((e) => console.error('settings push failed', e));
+      await stack.markOpened();
       this.setStatus(fsUuid, 'open', gpu ? 'GPU acceleration on' : 'Running on CPU');
       return known;
     } catch (e: any) { throw await this.failed(fsUuid, started, e); }
@@ -188,7 +206,8 @@ export class Library extends EventEmitter {
       this.net.release(stack.mountpoint);
       await stack.stop().catch(() => undefined);
     }
-    this.setStatus(fsUuid, 'error', e.message);
+    if (e.code === 'ASK') this.setStatus(fsUuid, 'idle'); // a question, not a failure
+    else this.setStatus(fsUuid, 'error', e.message);
     return e;
   }
 
@@ -214,7 +233,7 @@ export class Library extends EventEmitter {
       }
       this.cfg.drives[id] = known; saveConfig(this.cfg);
       const stack = started = new DriveStack(known, mp, net);
-      const { gpu } = await stack.start(this.cfg.stack.gpu, (m, step) => this.setStatus(fsUuid, 'starting', m, step));
+      const { gpu } = await stack.start(this.cfg.stack.gpu, this.context(), (m, step) => this.setStatus(fsUuid, 'starting', m, step));
       this.gpuActive.set(id, gpu);
       this.opened(d, stack);
       if (half && await stack.hasAdmin()) throw new Error('This drive already has a photo library. Use Open instead.');
@@ -229,15 +248,31 @@ export class Library extends EventEmitter {
     } catch (e: any) { throw await this.failed(fsUuid, started, e); }
   }
 
-  async closeDrive(driveId: string) {
+  private closing = new Map<string, Promise<void>>();
+  /** Saves the library on the drive and stops its Immich. Asking twice waits for the first time. */
+  closeDrive(driveId: string): Promise<void> {
+    const p = this.closing.get(driveId) || this.closeNow(driveId).finally(() => this.closing.delete(driveId));
+    this.closing.set(driveId, p);
+    return p;
+  }
+
+  private async closeNow(driveId: string) {
     const s = this.stacks.get(driveId);
     if (!s) return;
     const d = this.watcher.current.find((x) => x.mountpoint === s.mountpoint && this.knownFor(x)?.id === driveId);
     this.net.release(s.mountpoint);
-    if (d) this.setStatus(d.fsUuid, 'stopping', 'Stopping Immich…');
-    await s.stop();
-    this.stacks.delete(driveId);
-    if (d) this.setStatus(d.fsUuid, 'idle');
+    const say = (m: string) => { if (d) this.setStatus(d.fsUuid, 'stopping', m); };
+    say('Stopping Immich…');
+    try { await s.close(this.context(), this.pinsOf(driveId), say); }
+    catch (e) {
+      console.error('saving the library failed', e);
+      const notice = `Your photos are on "${s.drive.name}", but its albums and other changes could not be saved on it. They are still on this computer. Open the drive here again and close it before using it on another computer.`;
+      this.emit('notice', notice);
+      throw new Error(notice);
+    } finally {
+      this.stacks.delete(driveId);
+      if (d) this.setStatus(d.fsUuid, 'idle');
+    }
   }
 
   async ejectDrive(fsUuid: string) {
@@ -257,6 +292,7 @@ export class Library extends EventEmitter {
     this.emit('drives', this.cards());
   }
 
+  get anyOpen() { return this.stacks.size > 0; }
   isOpen(driveId: string) { return this.stacks.has(driveId); }
 
   async closeAll() { await Promise.all([...this.stacks.keys()].map((id) => this.closeDrive(id).catch(() => undefined))); await Promise.all(this.stopping); }
@@ -316,7 +352,7 @@ export class Library extends EventEmitter {
     } catch (e: any) {
       if (e.status !== 401) throw e;
       const admin = await this.adminApi(stack);
-      pw = randomSecret();
+      pw = pw || randomSecret(); // keep the one a phone may be using
       await admin.updateUser(user.id, { password: pw, shouldChangePassword: false });
       this.secrets.set(key, pw);
       return stack.api.withToken((await stack.api.login(user.email, pw)).accessToken);
@@ -406,8 +442,10 @@ export class Library extends EventEmitter {
     if (!user) throw new Error('Profile not found.');
     const key = `${driveId}/${userId}`;
     let pw = this.secrets.get(key);
-    if (!pw || !isEasyPassword(pw)) {
-      pw = easyPassword();
+    // another computer that opened this drive may have changed it since
+    const works = async (p: string) => stack.api.login(user.email, p).then(async (r) => { await stack.api.withToken(r.accessToken).logout(); return true; }, () => false);
+    if (!pw || !isEasyPassword(pw) || !(await works(pw))) {
+      if (!pw || !isEasyPassword(pw)) pw = easyPassword();
       await admin.updateUser(userId, { password: pw, shouldChangePassword: false });
       this.secrets.set(key, pw);
       const a = this.admin(driveId);
@@ -425,7 +463,7 @@ export class Library extends EventEmitter {
     const results: string[] = [];
     for (const s of this.stacks.values()) {
       try {
-        if (gpuChanged) this.gpuActive.set(s.drive.id, (await s.start(stack.gpu)).gpu);
+        if (gpuChanged) this.gpuActive.set(s.drive.id, (await s.restart(stack.gpu)).gpu);
         await this.pushSettings(s); results.push(`${s.drive.name}: applied`);
       } catch (e: any) { results.push(`${s.drive.name}: ${e.message}`); }
     }

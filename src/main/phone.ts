@@ -25,7 +25,8 @@ export function lanAddress(): string | null {
       if (m) return m[1];
     } catch { /* fall through */ }
   }
-  for (const addrs of Object.values(os.networkInterfaces())) {
+  for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
+    if (/^(vEthernet|docker|br-|virbr|VirtualBox|VMware|Loopback|Tailscale|ZeroTier)/i.test(name)) continue; // not the Wi-Fi a phone is on
     for (const a of addrs || []) if (a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.')) return a.address;
   }
   return null;

@@ -2,20 +2,27 @@
 // photos from the drive at /data (exactly like the original TrueNAS install).
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as crypto from 'node:crypto';
+import * as os from 'node:os';
 import { RunOpts, compose, docker, dockerPipe, gpuAvailable } from './docker';
+import { engineDriveDir, enginePath, engineSh, mountLetter, onWindows, unmountLetter } from './engine';
 import { ImmichApi } from './immich';
 import { NetMount } from './network';
-import { KnownDrive, driveDir, randomSecret } from './store';
+import { Choice, SAVE_DIR, SAVE_FILE, SAVE_INFO, SaveInfo, decideSource, parseInfo } from './save';
+import { KnownDrive, PinRecord, driveDir, randomSecret } from './store';
 
 export const IMMICH_VERSION = 'v4.0.0';
 export const POSTGRES_IMAGE = 'ghcr.io/immich-app/postgres:18-vectorchord0.5.3';
 export const VALKEY_IMAGE = 'docker.io/valkey/valkey:9.1.0';
 
-export interface StackPaths { dir: string; compose: string; env: string; postgres: string }
+/** `postgres` and `cache` are where Docker sees them: on Windows that is inside the app's own Linux. */
+export interface StackPaths { dir: string; compose: string; env: string; postgres: string; cache: string }
 
 export function stackPaths(id: string): StackPaths {
   const dir = driveDir(id);
-  return { dir, compose: path.join(dir, 'docker-compose.yml'), env: path.join(dir, '.env'), postgres: path.join(dir, 'postgres') };
+  const inside = onWindows ? engineDriveDir(id) : dir;
+  const join = onWindows ? path.posix.join : path.join;
+  return { dir, compose: path.join(dir, 'docker-compose.yml'), env: path.join(dir, '.env'), postgres: join(inside, 'postgres'), cache: join(inside, 'cache') };
 }
 
 export const projectName = (id: string) => `photodrive-${id.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
@@ -43,7 +50,11 @@ services:
       IMMICH_PORT: "2283"
       TZ: \${TZ}
     volumes:
-      - ${opts.photosVolume ? 'photos' : '\${UPLOAD_LOCATION}'}:/data
+${opts.photosVolume ? '      - photos:/data' : `      - type: bind
+        source: \${UPLOAD_LOCATION}
+        target: /data
+        bind:
+          create_host_path: false   # a missing drive must be an error, never an empty folder that takes the uploads`}
       - \${CACHE_LOCATION}:/cache       # v4: fast cache, kept on the laptop's SSD
     ports:
       - "127.0.0.1:\${PORT}:2283"
@@ -90,6 +101,9 @@ ${opts.photosVolume ? `  photos:                 # the shared drive on the netwo
 ` : ''}`;
 }
 
+/** A path of this computer, the way Docker has to be told about it. */
+const forDocker = (p: string) => (onWindows ? enginePath(p) : p);
+
 function readEnv(file: string): Record<string, string> {
   const out: Record<string, string> = {};
   if (!fs.existsSync(file)) return out;
@@ -100,15 +114,16 @@ function readEnv(file: string): Record<string, string> {
   return out;
 }
 
-export function writeStackFiles(drive: KnownDrive, mountpoint: string, gpu: boolean, dbPassword?: string, photosVolume?: string) {
+export async function writeStackFiles(drive: KnownDrive, mountpoint: string, gpu: boolean, dbPassword?: string, photosVolume?: string) {
   const p = stackPaths(drive.id);
-  fs.mkdirSync(p.postgres, { recursive: true });
-  fs.mkdirSync(path.join(p.dir, 'cache'), { recursive: true });
+  fs.mkdirSync(p.dir, { recursive: true });
+  if (onWindows) await engineSh('mkdir -p "$1" "$2"', [p.postgres, p.cache]);
+  else for (const d of [p.postgres, p.cache]) fs.mkdirSync(d, { recursive: true });
   const prev = readEnv(p.env);
   const env = {
-    UPLOAD_LOCATION: photosVolume || path.join(mountpoint, drive.dataSubdir),
+    UPLOAD_LOCATION: photosVolume || forDocker(path.join(mountpoint, drive.dataSubdir)),
     DB_DATA_LOCATION: p.postgres,
-    CACHE_LOCATION: path.join(p.dir, 'cache'),
+    CACHE_LOCATION: p.cache,
     DB_USERNAME: 'immich',
     DB_DATABASE_NAME: 'immich',
     DB_PASSWORD: dbPassword || prev.DB_PASSWORD || randomSecret(18).replace(/[-_]/g, 'x'),
@@ -132,6 +147,22 @@ export function hasDatabase(id: string): boolean {
   catch (e: any) { return e.code !== 'ENOENT'; } // unreadable = something is there
 }
 
+const databaseExists = async (id: string) => onWindows
+  ? (await engineSh('ls -A "$1" 2>/dev/null | head -1', [stackPaths(id).postgres])).trim() !== ''
+  : hasDatabase(id);
+
+/** Moves a drive's database folder aside (or back). The folder belongs to Postgres, but renaming it is allowed. */
+async function moveDatabase(from: string, to: string) {
+  if (onWindows) await engineSh('mv "$1" "$2"', [from, to]); else fs.renameSync(from, to);
+}
+
+/** Changes made to the library, as Postgres counts them. Signing in and Immich's own notes don't count. */
+const FINGERPRINT = `select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0) from pg_stat_user_tables
+  where relname not in ('session', 'session_sync_checkpoint', 'system_metadata', 'version_history');`;
+
+/** What the stack needs to know about this computer and the user's answer, to open a library. */
+export interface OpenContext { me: string; choice?: Choice; remember: (d: KnownDrive) => void }
+
 /** The steps of opening a drive, in order (shown as a checklist while it opens). */
 export const STEP = { connect: 0, download: 1, database: 2, immich: 3, profiles: 4 } as const;
 export type OnStatus = (message: string, step?: number) => void;
@@ -146,32 +177,133 @@ export class DriveStack {
   get project() { return projectName(this.drive.id); }
   get paths() { return stackPaths(this.drive.id); }
   get dataPath() { return path.join(this.mountpoint, this.drive.dataSubdir); }
+  private get image() { return `ghcr.io/immich-app/immich-server:${IMMICH_VERSION}`; }
   /** what Docker mounts as /data: a folder, or the network drive's volume */
-  private get dataSource() { return this.photosVolume || this.dataPath; }
+  private get dataSource() { return this.photosVolume || forDocker(this.dataPath); }
 
-  private c(args: string[], timeoutMs = 600_000, input?: string, answers?: RunOpts['answers']) {
-    return compose(this.project, this.paths.compose, ['--env-file', this.paths.env, ...args], { timeoutMs, input, answers });
+  /** Docker arguments that give a helper container the drive's Immich data. Unlike -v, --mount refuses a missing folder. */
+  private dataMount(readonly = false) {
+    return this.photosVolume ? ['-v', `${this.photosVolume}:/data${readonly ? ':ro' : ''}`]
+      : ['--mount', `type=bind,"source=${this.dataSource.replace(/"/g, '""')}",target=/data${readonly ? ',readonly' : ''}`];
   }
 
-  async start(wantGpu: boolean, onStatus: OnStatus = () => undefined) {
+  private c(args: string[], timeoutMs = 600_000, input?: string, answers?: RunOpts['answers']) {
+    return compose(this.project, forDocker(this.paths.compose), ['--env-file', forDocker(this.paths.env), ...args], { timeoutMs, input, answers });
+  }
+
+  /** Starts Immich. `opened.fromDrive` is true when the library was taken from the drive's own save. */
+  async start(wantGpu: boolean, ctx: OpenContext, onStatus: OnStatus = () => undefined) {
     const gpu = wantGpu && (await gpuAvailable());
     if (this.net) this.photosVolume = await this.net.dataVolume(this.drive.dataSubdir);
-    writeStackFiles(this.drive, this.mountpoint, gpu, undefined, this.photosVolume);
+    else if (onWindows) await mountLetter(this.mountpoint, true);
+    const info = await this.readInfo();
+    const hasDb = await databaseExists(this.drive.id);
+    const backup = hasDb || info?.saveId ? null : await this.latestBackup();
+    const source = decideSource({ hasDb, sync: this.drive.sync, info, backup, me: ctx.me, choice: ctx.choice });
+
+    await writeStackFiles(this.drive, this.mountpoint, gpu, undefined, this.photosVolume);
     onStatus('Checking for Immich (downloaded the first time only)…', STEP.download);
     await this.c(['pull', '-q'], 3_600_000).catch(() => undefined); // offline is fine if images exist
     onStatus('Preparing the database…', STEP.database);
-    if (!hasDatabase(this.drive.id)) {
-      const backup = await this.latestBackup();
-      if (backup) { onStatus('Restoring the library database from the drive backup…', STEP.database); await this.restore(backup, onStatus); }
+    if (source !== 'local') {
+      onStatus('Loading your library from the drive…', STEP.database);
+      await this.restore(source === 'save' ? SAVE_FILE : `backups/${backup}`, hasDb, source === 'save' ? info!.assets : -1);
     }
+    // PINs go with the library, unless this computer has newer ones
+    const upToDate = !!info?.saveId && (source === 'save' || (this.drive.sync?.clean === true && this.drive.sync.saveId === info.saveId));
+    const pins = upToDate ? info!.pins : null;
+    this.baseId = source === 'save' || (this.drive.sync?.clean && this.drive.sync.saveId === info?.saveId) ? info?.saveId || '' : '';
+    this.lastInfo = info;
+    this.drive.sync = { saveId: source === 'save' ? info!.saveId : this.drive.sync?.saveId || '', clean: false };
+    ctx.remember(this.drive);
+
     // Immich exits at once if the database doesn't answer yet, which a brand-new one doesn't for a second or two
     await this.c(['up', '-d', '--remove-orphans', 'database', 'redis']);
     await this.waitDatabase();
+    await this.writeInfo({
+      saveId: '', savedAt: null, computer: '', assets: -1, pins: {}, ...info,
+      openBy: { id: ctx.me, name: os.hostname(), since: new Date().toISOString() },
+    });
     onStatus('Starting Immich…', STEP.immich);
+    await this.up(onStatus);
+    return { gpu, pins };
+  }
+
+  private async up(onStatus: OnStatus) {
     await this.c(['up', '-d', '--remove-orphans']);
     await this.waitReady(onStatus);
     this.startWatchdog(() => console.warn('restarted the AI container (it was unhealthy)'));
+  }
+
+  /** Same library, other settings: used when the GPU is turned on or off while the drive is open. */
+  async restart(wantGpu: boolean) {
+    const gpu = wantGpu && (await gpuAvailable());
+    await writeStackFiles(this.drive, this.mountpoint, gpu, undefined, this.photosVolume);
+    await this.up(() => undefined);
     return { gpu };
+  }
+
+  // ---------------- the library's copy on the drive (see save.ts) ----------------
+  private baseId = '';                       // the save this computer's database started from, '' if none
+  private baseline: string | null = null;    // the change counter when the drive was opened
+  private lastInfo: SaveInfo | null = null;
+
+  private async readInfo(): Promise<SaveInfo | null> {
+    if (this.net) return parseInfo(await this.net.readText(path.posix.join(this.drive.dataSubdir, SAVE_INFO)));
+    try { return parseInfo(fs.readFileSync(path.join(this.dataPath, SAVE_INFO), 'utf8')); }
+    catch (e: any) { if (e.code === 'ENOENT') return null; throw e; } // unreadable is not the same as missing
+  }
+
+  private async writeInfo(info: SaveInfo) {
+    const text = JSON.stringify(info, null, 2);
+    if (this.net) await this.net.writeText(path.posix.join(this.drive.dataSubdir, SAVE_INFO), text);
+    else {
+      const file = path.join(this.dataPath, SAVE_INFO);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const fd = fs.openSync(file + '.tmp', 'w');
+      try { fs.writeSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      fs.renameSync(file + '.tmp', file);
+    }
+    this.lastInfo = info;
+  }
+
+  /** From here on, changes count as the user's. Called when the drive is ready to use. */
+  async markOpened() { this.baseline = (await this.psql(FINGERPRINT)).trim(); }
+
+  /** Saves the library on the drive if it changed, then stops Immich. If saving fails, Immich is stopped all the same. */
+  async close(ctx: OpenContext, pins: Record<string, PinRecord>, onStatus: (m: string) => void = () => undefined) {
+    this.stopWatchdog();
+    try {
+      await this.c(['stop', '-t', '30', 'immich-server', 'immich-machine-learning'], 120_000);
+      const now = (await this.psql(FINGERPRINT)).trim();
+      let info = this.lastInfo!;
+      if (!info.saveId || info.saveId !== this.baseId || this.baseline === null || now !== this.baseline) {
+        onStatus('Saving your library on the drive…');
+        const assets = await this.dump();
+        info = { ...info, saveId: crypto.randomUUID(), savedAt: new Date().toISOString(), computer: os.hostname(), assets };
+      }
+      await this.writeInfo({ ...info, pins, openBy: null });
+      this.drive.sync = { saveId: info.saveId, clean: true };
+      ctx.remember(this.drive);
+    } finally {
+      await this.stop();
+      if (onWindows && !this.net) await unmountLetter(this.mountpoint).catch(() => undefined);
+    }
+  }
+
+  /** Writes the whole database to the drive. The old copy is only replaced once the new one is complete. */
+  private async dump(): Promise<number> {
+    const assets = Number((await this.psql('select count(*) from asset;')).trim());
+    const user = process.getuid ? ['--user', `${process.getuid()}:${process.getgid!()}`] : [];
+    const onDrive = (script: string) => ['run', '--rm', '-i', '--network', 'none', ...user, ...this.dataMount(), '--entrypoint', 'sh', this.image, '-ec', script];
+    await dockerPipe(
+      ['compose', '-p', this.project, '-f', forDocker(this.paths.compose), '--env-file', forDocker(this.paths.env),
+        'exec', '-T', 'database', 'bash', '-c', 'set -o pipefail; pg_dumpall --clean --if-exists -U immich | gzip -1'],
+      onDrive(`mkdir -p /data/${SAVE_DIR}; cat > /data/${SAVE_FILE}.part; sync -f /data/${SAVE_FILE}.part`), 3_600_000);
+    await docker(onDrive(`cd /data; gunzip -c ${SAVE_FILE}.part | tail -n 20 | grep -q "cluster dump complete"
+      if [ -e ${SAVE_FILE} ]; then mv -f ${SAVE_FILE} ${SAVE_DIR}/library.previous.sql.gz; fi
+      mv ${SAVE_FILE}.part ${SAVE_FILE}; sync -f ${SAVE_FILE}`), { timeoutMs: 1_800_000 });
+    return assets;
   }
 
   /** Waits for Postgres over TCP: while it sets itself up the first time it only answers on its socket, then restarts. */
@@ -257,27 +389,43 @@ export class DriveStack {
     } catch { return null; }
   }
 
-  /** Restores an Immich database backup (from the drive) into an empty laptop database. */
-  async restore(file: string, onStatus: OnStatus) {
-    if (hasDatabase(this.drive.id)) throw new Error('Refusing to restore: this drive already has a database on this computer.');
-    try { await this.loadBackup(file, onStatus); }
-    catch (e) {
+  /**
+   * Fills this computer's database from a file on the drive (`file` is relative to the Immich data).
+   * A database that is already here is set aside, and comes back if anything goes wrong.
+   */
+  private async restore(file: string, replace: boolean, assets: number) {
+    const db = this.paths.postgres, old = `${db}.before-${Date.now()}`;
+    if (!replace && await databaseExists(this.drive.id)) throw new Error('Refusing to restore: this drive already has a database on this computer.');
+    await this.c(['down', '-t', '30'], 120_000).catch(() => undefined);
+    if (replace) await moveDatabase(db, old);
+    try {
+      if (onWindows) await engineSh('mkdir -p "$1"', [db]); else fs.mkdirSync(db, { recursive: true });
+      await this.loadBackup(file, assets);
+    } catch (e) {
       // a half-filled database would count as "has a database" next time: set it aside so a retry starts clean
       await this.c(['down', '-t', '30'], 120_000).catch(() => undefined);
-      fs.renameSync(this.paths.postgres, `${this.paths.postgres}.failed-restore-${Date.now()}`);
+      await moveDatabase(db, `${db}.failed-restore-${Date.now()}`);
+      if (replace) await moveDatabase(old, db);
       throw e;
     }
+    if (replace) await this.dropOldDatabases(path.basename(old)).catch((e) => console.error('old databases were not removed', e));
   }
 
-  private async loadBackup(file: string, onStatus: OnStatus) {
+  /** Keeps only the newest replaced database. They belong to Postgres' user, so Docker has to remove them. */
+  private async dropOldDatabases(keep: string) {
+    const dir = onWindows ? path.posix.dirname(this.paths.postgres) : this.paths.dir;
+    await docker(['run', '--rm', '--network', 'none', '-v', `${dir}:/w`, '--entrypoint', 'sh', this.image, '-c',
+      'for d in /w/postgres.before-*; do [ "$(basename "$d")" = "$1" ] || rm -rf "$d"; done', 'sh', keep], { timeoutMs: 120_000 });
+  }
+
+  private async loadBackup(file: string, assets: number) {
     await this.c(['up', '-d', 'database']);
     await this.waitDatabase();
-    onStatus('Restoring the library database from the drive backup…', STEP.database);
     // the server image has gzip; stream the dump through it into psql (Immich's documented restore)
-    const script = `gunzip --stdout "/data/backups/${file}" | sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g"`;
+    const script = `gunzip --stdout "/data/${file}" | sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g"`;
     await dockerPipe(
-      ['run', '--rm', '-v', `${this.dataSource}:/data:ro`, '--entrypoint', 'sh', `ghcr.io/immich-app/immich-server:${IMMICH_VERSION}`, '-c', script],
-      ['compose', '-p', this.project, '-f', this.paths.compose, '--env-file', this.paths.env,
+      ['run', '--rm', ...this.dataMount(true), '--entrypoint', 'sh', this.image, '-c', script],
+      ['compose', '-p', this.project, '-f', forDocker(this.paths.compose), '--env-file', forDocker(this.paths.env),
         'exec', '-T', 'database', 'psql', '-U', 'immich', '-d', 'postgres', '-v', 'ON_ERROR_STOP=0', '-q'],
       3_600_000);
     // the dump also brings back the old database password; put this computer's own one back
@@ -285,6 +433,6 @@ export class DriveStack {
     await this.c(['exec', '-T', 'database', 'psql', '-U', 'immich', '-d', 'postgres', '-q', '-v', 'ON_ERROR_STOP=1'], 60_000,
       `ALTER ROLE immich WITH PASSWORD '${pw.replace(/'/g, "''")}';\n`);
     const photos = Number((await this.psql('select count(*) from asset;')).trim());
-    if (!(photos >= 0)) throw new Error('The backup did not restore correctly.');
+    if (!(photos >= 0) || (assets >= 0 && photos !== assets)) throw new Error('The library on the drive could not be loaded completely. Nothing was changed. Try again.');
   }
 }

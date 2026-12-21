@@ -1,7 +1,9 @@
 // Runs docker / docker compose. If this login session doesn't have the docker
 // group yet (added but not logged out/in), falls back to `sg docker`.
+// On Windows, docker runs inside the app's own Linux (see engine.ts).
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { ensureEngine, onWindows, spawnEnv, wslCommand } from './engine';
 
 const run = promisify(execFile);
 let useSg: boolean | null = null;
@@ -10,7 +12,7 @@ const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 async function detect(): Promise<boolean> {
   if (useSg !== null) return useSg;
-  if (process.platform === 'win32') return (useSg = false);
+  if (onWindows) { await ensureEngine(); return false; }
   try { await run('docker', ['info', '--format', '{{.ServerVersion}}']); useSg = false; }
   catch (e: any) {
     if (!/permission denied/i.test(String(e.stderr))) throw new Error('Docker is not running: ' + (e.stderr || e.message));
@@ -19,6 +21,13 @@ async function detect(): Promise<boolean> {
   }
   return useSg;
 }
+
+/** The real command line for `docker <args>` on this computer. */
+function commandLine(sg: boolean, args: string[]): [string, string[]] {
+  if (onWindows) return wslCommand(['docker', ...args]);
+  return sg ? ['sg', ['docker', '-c', ['docker', ...args].map(q).join(' ')]] : ['docker', args];
+}
+const spawnOpts = () => (onWindows ? { env: spawnEnv(), windowsHide: true } : {});
 
 export interface RunOpts {
   input?: string; timeoutMs?: number; cwd?: string;
@@ -29,9 +38,9 @@ export interface RunOpts {
 /** docker <args>, returns stdout. */
 export async function docker(args: string[], opts: RunOpts = {}): Promise<string> {
   const sg = await detect();
-  const [cmd, argv] = sg ? ['sg', ['docker', '-c', ['docker', ...args].map(q).join(' ')]] : ['docker', args];
+  const [cmd, argv] = commandLine(sg, args);
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, argv as string[], { cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = spawn(cmd, argv, { cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'], ...spawnOpts() });
     let out = '', err = '', timedOut = false;
     const pending = [...(opts.answers || [])];
     const t = opts.timeoutMs ? setTimeout(() => { timedOut = true; p.kill('SIGTERM'); }, opts.timeoutMs) : null;
@@ -61,9 +70,7 @@ export async function docker(args: string[], opts: RunOpts = {}): Promise<string
  */
 export async function dockerPipe(from: string[], to: string[], timeoutMs: number): Promise<void> {
   const sg = await detect();
-  const start = (args: string[], stdio: any) => sg
-    ? spawn('sg', ['docker', '-c', ['docker', ...args].map(q).join(' ')], { stdio })
-    : spawn('docker', args, { stdio });
+  const start = (args: string[], stdio: any) => spawn(...commandLine(sg, args), { stdio, ...spawnOpts() });
   const a = start(from, ['ignore', 'pipe', 'pipe']);
   const b = start(to, ['pipe', 'ignore', 'pipe']);
   const kill = () => { a.kill('SIGTERM'); b.kill('SIGTERM'); };

@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import type { NetworkDrive } from './network';
+import type { SyncState } from './save';
 
 export function dataRoot(): string {
   if (process.env.PHOTO_DRIVES_HOME) return process.env.PHOTO_DRIVES_HOME;
@@ -24,6 +25,8 @@ export interface KnownDrive {
   createdAt: string;
   /** taken off the home screen by the user; "Add drive" brings it back */
   hidden?: boolean;
+  /** which save on the drive this computer's database matches, see save.ts */
+  sync?: SyncState;
 }
 
 export interface PinRecord { salt: string; hash: string }
@@ -40,6 +43,8 @@ export interface AppConfig {
   pins: Record<string, PinRecord>;
   /** shared drives added by the user, by id ("net:…"); their passwords are in the secret store */
   network: Record<string, NetworkDrive>;
+  /** tells this computer from others that use the same drives */
+  computerId: string;
 }
 
 const defaults = (): AppConfig => ({
@@ -51,6 +56,7 @@ const defaults = (): AppConfig => ({
   stack: { gpu: true },
   pins: {},
   network: {},
+  computerId: crypto.randomUUID(),
 });
 
 const configPath = () => path.join(dataRoot(), 'config.json');
@@ -83,19 +89,21 @@ export const TUNED_SETTINGS = {
 };
 
 export function loadConfig(): AppConfig {
-  let cfg: AppConfig;
+  let cfg: AppConfig, raw: any = null;
   try {
-    const raw = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
+    raw = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
     const d = defaults();
     cfg = { ...d, ...raw, stack: { ...d.stack, ...(raw.stack || {}) } };
   } catch {
     cfg = defaults();
   }
+  let changed = !raw?.computerId; // it must stay the same from now on
   if ((cfg.tuned || 0) < TUNING_VERSION) {
     cfg.immichSettings = deepMerge(cfg.immichSettings, TUNED_SETTINGS);
     cfg.tuned = TUNING_VERSION;
-    try { saveConfig(cfg); } catch { /* read-only run */ }
+    changed = true;
   }
+  if (changed) try { saveConfig(cfg); } catch { /* read-only run */ }
   return cfg;
 }
 

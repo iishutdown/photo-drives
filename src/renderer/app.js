@@ -1,4 +1,4 @@
-/* global pd, SETTINGS_SCHEMA, addDrive, removeDrive, networkLogin, disconnectDrive, connectPhone, openingProgress, trackOpening, withBusy, profileSkeleton */
+/* global pd, SETTINGS_SCHEMA, addDrive, removeDrive, networkLogin, disconnectDrive, connectPhone, openingProgress, trackOpening, withBusy, profileSkeleton, askBeforeOpening */
 'use strict';
 
 // ---------- tiny DOM helper (text is always set as text, never as HTML) ----------
@@ -138,11 +138,12 @@ async function showOpened(known) {
   await loadProfiles();
 }
 
-async function openDrive(d) {
+async function openDrive(d, choice) {
   try {
-    await showOpened(d.status === 'open' && d.known ? d.known : await pd.call('drives:open', d.fsUuid));
+    await showOpened(d.status === 'open' && d.known ? d.known : await pd.call('drives:open', d.fsUuid, choice));
   } catch (e) {
     if (d.network && e.code === 'AUTH') return networkLogin(d);
+    if (e.code === 'ASK') return askBeforeOpening(d, e.info);
     if (e.code === 'UNFINISHED') return setupDrive(d, true);
     toast(e.message, 8000);
   }

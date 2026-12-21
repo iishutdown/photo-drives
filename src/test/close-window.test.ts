@@ -21,7 +21,7 @@ const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html
 Library.prototype.openProfile = async function () {
   this.cfg.drives.fake = { id: 'fake', name: 'Fake', fsUuids: ['F'], port: 1 };
   this.watcher.current = [{ fsUuid: 'F', label: 'Fake', device: 'x', mountpoint: '/x', sizeBytes: 1, freeBytes: 1, layout: null }];
-  this.stacks.set('fake', { drive: { id: 'fake' }, mountpoint: '/x', stopWatchdog() {}, stop: async () => say('stopped') });
+  this.stacks.set('fake', { drive: { id: 'fake' }, mountpoint: '/x', stopWatchdog() {}, close: async () => say('stopped') });
   return { url: 'http://127.0.0.1:' + srv.address().port, token: 't' };
 };
 app.on('browser-window-created', (_e, w) => w.hide());

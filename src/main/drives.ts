@@ -1,10 +1,11 @@
 // Detects plugged-in drives and recognizes photo drives.
-// Linux: lsblk (+ udisksctl to mount/eject). Windows: PowerShell Get-Volume.
+// Linux: lsblk (+ udisksctl to mount/eject). Windows: PowerShell Get-Volume, and Explorer's own Eject.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { powershell, unmountLetter } from './engine';
 
 const run = promisify(execFile);
 
@@ -84,16 +85,46 @@ async function listLinux(): Promise<Volume[]> {
 }
 
 // ---------------- Windows ----------------
-async function listWindows(): Promise<Volume[]> {
-  const ps = 'Get-Volume | Where-Object DriveLetter | Select-Object DriveLetter,FileSystemLabel,FileSystem,Size,UniqueId,DriveType | ConvertTo-Json';
-  const { stdout } = await run('powershell.exe', ['-NoProfile', '-Command', ps]);
-  const arr = [].concat(JSON.parse(stdout || '[]'));
-  const sys = (process.env.SystemDrive || 'C:').toUpperCase();
-  return arr.map((v: any) => ({
+// The bus tells an external hard drive (which Windows calls "Fixed") from a second internal one.
+const PS_VOLUMES = `@(Get-Volume | Where-Object DriveLetter | ForEach-Object {
+  $v = $_; $bus = ''
+  try { $bus = [string](Get-Partition -DriveLetter $v.DriveLetter -ErrorAction Stop | Get-Disk -ErrorAction Stop).BusType } catch {}
+  [pscustomobject]@{ DriveLetter = [string]$v.DriveLetter; FileSystemLabel = $v.FileSystemLabel; FileSystem = $v.FileSystem; Size = $v.Size; UniqueId = $v.UniqueId; DriveType = [string]$v.DriveType; Bus = $bus }
+}) | ConvertTo-Json -Compress`;
+
+export function parseWindowsVolumes(json: string, systemDrive = 'C:'): Volume[] {
+  const arr: any[] = [].concat(JSON.parse(json.trim() || '[]')); // one drive comes without the [ ]
+  return arr.filter((v) => /^[A-Z]$/i.test(v.DriveLetter) && v.FileSystem && Number(v.Size) > 0).map((v) => ({
     device: `${v.DriveLetter}:`, fsUuid: String(v.UniqueId), label: v.FileSystemLabel || '',
-    fsType: v.FileSystem || '', sizeBytes: Number(v.Size) || 0, mountpoint: `${v.DriveLetter}:\\`,
-    removable: `${v.DriveLetter}:`.toUpperCase() !== sys,
+    fsType: v.FileSystem, sizeBytes: Number(v.Size), mountpoint: `${v.DriveLetter}:\\`,
+    removable: `${v.DriveLetter}:`.toUpperCase() !== systemDrive.toUpperCase() &&
+      (v.DriveType === 'Removable' || /^(USB|SD|MMC|1394)$/i.test(v.Bus || '')),
   }));
+}
+
+let winCache: { key: string; at: number; vols: Volume[] } | null = null;
+/** Starting PowerShell is slow, so it only runs when a drive came or went (and now and then, to be sure). */
+async function listWindows(): Promise<Volume[]> {
+  const key = (await Promise.all([...'DEFGHIJKLMNOPQRSTUVWXYZAB'].map((l) =>
+    fs.promises.stat(`${l}:\\`).then((s) => `${l}${s.dev}`, () => '')))).join(' ');
+  if (winCache && winCache.key === key && Date.now() - winCache.at < 60_000) return winCache.vols;
+  const r = await powershell(PS_VOLUMES);
+  if (r.code !== 0) throw new Error('Windows could not list the drives: ' + r.err.trim().slice(-300));
+  winCache = { key, at: Date.now(), vols: parseWindowsVolumes(r.out, process.env.SystemDrive) };
+  return winCache.vols;
+}
+
+/** The same Eject as in Explorer. Windows says nothing when it refuses, so look whether the drive is gone. */
+async function ejectWindows(device: string) {
+  if (!/^[A-Z]:$/i.test(device)) throw new Error('That drive can\'t be ejected.');
+  const r = await powershell(`
+    $i = (New-Object -ComObject Shell.Application).Namespace(17).ParseName('${device}')
+    if (!$i) { exit 0 }
+    $i.InvokeVerb('Eject')
+    for ($n = 0; $n -lt 24; $n++) { Start-Sleep -Milliseconds 500; if (!(Test-Path '${device}\\')) { exit 0 } }
+    exit 4`, 40_000);
+  winCache = null;
+  if (r.code !== 0) throw new Error('Immich is stopped, but Windows did not release the drive. Close any window showing its files, then use "Safely Remove Hardware" next to the clock.');
 }
 
 export async function listVolumes(): Promise<Volume[]> {
@@ -144,7 +175,10 @@ export function inFstab(mountpoint: string): boolean {
 
 /** Unmounts and powers off (safe to unplug). Fails if something still uses the drive. */
 export async function ejectVolume(v: Volume): Promise<void> {
-  if (process.platform === 'win32') return; // Windows: user uses "Safely remove"
+  if (process.platform === 'win32') {
+    await unmountLetter(v.device).catch(() => undefined); // nothing to let go of when Immich never ran
+    return ejectWindows(v.device);
+  }
   const block = `/org/freedesktop/UDisks2/block_devices/${path.basename(v.device)}`;
   if (v.mountpoint) {
     try { await udisks(block, 'Filesystem', 'Unmount'); }
@@ -172,6 +206,7 @@ export async function ejectVolume(v: Volume): Promise<void> {
 export class DriveWatcher extends EventEmitter {
   private last = '';
   private timer: NodeJS.Timeout | null = null;
+  private stopped = false;
   current: DetectedDrive[] = [];
   /** more drives to show next to the plugged-in ones (network drives) */
   extra: () => DetectedDrive[] = () => [];
@@ -183,11 +218,11 @@ export class DriveWatcher extends EventEmitter {
         const key = JSON.stringify(list.map((d) => [d.device, d.fsUuid, d.mountpoint, !!d.layout, d.layout?.markerId]));
         this.current = list;
         if (key !== this.last) { this.last = key; this.emit('change', list); }
-      } catch (e) { this.emit('error', e); }
+      } catch (e) { console.error('drive list failed', e); }
+      if (!this.stopped) this.timer = setTimeout(tick, intervalMs); // only after the last look is done: it can be slow
     };
     tick();
-    this.timer = setInterval(tick, intervalMs);
   }
 
-  stop() { if (this.timer) clearInterval(this.timer); }
+  stop() { this.stopped = true; if (this.timer) clearTimeout(this.timer); }
 }

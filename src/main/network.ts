@@ -165,6 +165,14 @@ export class NetMount {
   /** The Docker volume to use as Immich's /data. */
   dataVolume(dataSubdir: string) { return ensureVolume(this.a, this.password, this.ip, dataSubdir); }
 
+  /** Reads / writes a small text file; `rel` is relative to the share. */
+  async readText(rel: string): Promise<string | null> {
+    return (await inShare(this.root, this.a, 'if [ -e "/d/$1" ]; then cat "/d/$1"; fi', [rel])) || null;
+  }
+  async writeText(rel: string, text: string) {
+    await inShare(this.root, this.a, 'set -e; mkdir -p "$(dirname "/d/$1")"; cat > "/d/$1.tmp"; mv -f "/d/$1.tmp" "/d/$1"', [rel], text);
+  }
+
   async backups(dataSubdir: string): Promise<string[]> {
     const out = await inShare(this.root, this.a, 'ls "/d/$1/backups" 2>/dev/null || true', [dataSubdir]);
     return out.split('\n').filter((f) => /\.sql\.gz$/.test(f)).sort();
@@ -244,7 +252,7 @@ export async function listShares(host: string, user: string, password: string): 
   if (!ip) throw new NetError('OFFLINE', `${host} does not answer. Check that it is on, that file sharing is enabled on it, and that this computer is on the same network.`);
   if (process.platform === 'win32') {
     // Windows uses the logins it already knows for this server
-    const r = await run('net', ['view', `\\\\${host}`]).then((x) => x.stdout, (e) => { throw new NetError(/\b5\b/.test(String(e.stderr)) ? 'AUTH' : 'NOLIST', 'Windows could not list the shared drives. Type the name of the drive instead.'); });
+    const r = await run('net', ['view', `\\\\${host}`], { windowsHide: true }).then((x) => x.stdout, (e) => { throw new NetError(/\b5\b/.test(String(e.stderr)) ? 'AUTH' : 'NOLIST', 'Windows could not list the shared drives. Type the name of the drive instead.'); });
     return r.split(/\r?\n/).map((l) => /^(\S.*?)\s{2,}(?:Disk|Disque)\b/i.exec(l)?.[1]).filter((x): x is string => !!x);
   }
   const h = net.isIP(ip) === 4 ? ip : host;

@@ -170,5 +170,62 @@ test('network drive pulled out of a router that stays on is noticed', async () =
 test('compose uses the network volume for photos', () => {
   const y = renderCompose({ gpu: false, photosVolume: 'photodrives-net-abc' });
   assert.match(y, /- photos:\/data/); assert.match(y, /external: true\n    name: photodrives-net-abc/);
-  assert.match(renderCompose({ gpu: false }), /- \$\{UPLOAD_LOCATION\}:\/data/);
+  assert.match(renderCompose({ gpu: false }), /source: \$\{UPLOAD_LOCATION\}\n\s+target: \/data\n\s+bind:\n\s+create_host_path: false/);
+});
+
+test('windows: only external drives, with one or several in the list', async () => {
+  const { parseWindowsVolumes } = await import('../main/drives');
+  const v = (DriveLetter: string, Bus: string, DriveType = 'Fixed', FileSystem = 'NTFS') => ({ DriveLetter, Bus, DriveType, FileSystem, FileSystemLabel: 'x', Size: 9, UniqueId: `\\\\?\\Volume{${DriveLetter}}\\` });
+  assert.deepEqual(parseWindowsVolumes(JSON.stringify(v('C', 'NVMe'))).map((x) => x.removable), [false]);
+  const all = parseWindowsVolumes(JSON.stringify([v('C', 'USB'), v('D', 'SATA'), v('E', 'USB'), v('F', '', 'Removable'), v('G', '', 'CD-ROM', '')]));
+  assert.deepEqual(all.filter((x) => x.removable).map((x) => x.mountpoint), ['E:\\', 'F:\\']);
+  assert.deepEqual(parseWindowsVolumes(''), []);
+});
+
+test('windows: paths, packed commands, setup steps and the Linux image', async () => {
+  const e = await import('../main/engine');
+  assert.equal(e.enginePath('E:\\immich-data'), '/mnt/pd/e/immich-data');
+  assert.equal(e.enginePath('E:\\.'), '/mnt/pd/e');
+  assert.equal(e.enginePath('C:\\Users\\Zoé B\\x.yml'), '/mnt/pd/c/Users/Zoé B/x.yml');
+  const argv = ['psql', '-c', `select "a b" from 'x' where $1 \\ é;`, ''];
+  const packed = e.wslCommand(argv)[1].pop()!;
+  assert.match(packed, /^[A-Za-z0-9+/=]+$/);
+  assert.deepEqual(Buffer.from(packed, 'base64').toString().split('\0').slice(0, -1), argv);
+  const st = (wslInstalled: boolean, saved: object, bootedAt = 100) => e.nextState({ wslInstalled, saved, bootedAt });
+  assert.equal(st(false, {}), 'wsl');
+  assert.equal(st(true, { restartNeededSince: 200 }), 'restart');
+  assert.equal(st(true, { restartNeededSince: 50 }), 'engine');
+  assert.equal(st(true, { version: e.ENGINE_VERSION }), 'ready');
+  const h = (c: string) => c.repeat(64);
+  assert.deepEqual(e.pickImage(`${h('a')} *ubuntu-base-24.04.9-base-amd64.tar.gz\n${h('b')} *ubuntu-base-24.04.10-base-amd64.tar.gz\n${h('c')} *ubuntu-base-24.04.11-base-arm64.tar.gz\n`),
+    { file: 'ubuntu-base-24.04.10-base-amd64.tar.gz', sha256: h('b') });
+});
+
+test('which copy of the library opens', async () => {
+  const { decideSource, parseInfo, backupDate } = await import('../main/save');
+  const info = (o = {}) => parseInfo(JSON.stringify({ saveId: 's2', computer: 'other', savedAt: 'x', assets: 3, ...o }));
+  const go = (o: object) => { try { return decideSource({ hasDb: true, info: null, backup: null, me: 'me', ...o } as any); } catch (e: any) { return e.info.kind; } };
+  // never saved on the drive
+  assert.equal(go({ hasDb: false }), 'local');
+  assert.equal(go({}), 'local');
+  assert.equal(go({ hasDb: false, backup: 'b' }), 'OLD_BACKUP');
+  assert.equal(go({ hasDb: false, backup: 'b', choice: 'drive' }), 'backup');
+  assert.equal(go({ hasDb: false, backup: 'b', info: info({ saveId: '' }) }), 'OLD_BACKUP');
+  // saved
+  assert.equal(go({ info: info(), hasDb: false }), 'save');
+  assert.equal(go({ info: info(), sync: { saveId: 's2', clean: true } }), 'local');
+  assert.equal(go({ info: info(), sync: { saveId: 's2', clean: false } }), 'local');
+  assert.equal(go({ info: info(), sync: { saveId: 's1', clean: true } }), 'save');
+  // both changed: never decide alone
+  for (const sync of [undefined, { saveId: 's1', clean: false }]) {
+    assert.equal(go({ info: info(), sync }), 'CONFLICT');
+    assert.equal(go({ info: info(), sync, choice: 'local' }), 'local');
+    assert.equal(go({ info: info(), sync, choice: 'drive' }), 'save');
+  }
+  // left open elsewhere, or here
+  assert.equal(go({ info: info({ openBy: { id: 'other', name: 'PC' } }), hasDb: false }), 'NOT_CLOSED');
+  assert.equal(go({ info: info({ openBy: { id: 'other', name: 'PC' } }), hasDb: false, choice: 'drive' }), 'save');
+  assert.equal(go({ info: info({ openBy: { id: 'me', name: 'PC' } }), sync: { saveId: 's2', clean: false } }), 'local');
+  assert.equal(parseInfo('{"half'), null);
+  assert.equal(backupDate('immich-db-backup-20261221T020000-v4.0.0-pg18.sql.gz'), '2026-12-21T02:00:00');
 });
