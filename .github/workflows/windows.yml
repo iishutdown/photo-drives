@@ -1,0 +1,22 @@
+# Builds the Windows installer on real Windows, after the unit tests and a look at the drive list.
+name: Windows installer
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: node --test dist/test/windows.test.js
+      - run: npx electron-builder --win nsis --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-installer, path: release/*.exe, retention-days: 7, compression-level: 0 }
