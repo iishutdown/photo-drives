@@ -50,6 +50,14 @@ export class ImmichApi {
     } catch { return null; }
   }
 
+  /** A small picture of a photo or video, or null while Immich has not made it yet. */
+  async thumbnail(assetId: string): Promise<{ mime: string; data: Buffer } | null> {
+    try {
+      const r: Response = await this.req('GET', `/assets/${assetId}/thumbnail?size=thumbnail`, undefined, true);
+      return { mime: r.headers.get('content-type') || 'image/webp', data: Buffer.from(await r.arrayBuffer()) };
+    } catch { return null; }
+  }
+
   /** must be called with that user's own token */
   async setOwnProfileImage(file: Buffer, filename: string, mime: string) {
     const fd = new FormData();

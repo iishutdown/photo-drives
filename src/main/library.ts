@@ -5,13 +5,14 @@ import { EventEmitter } from 'node:events';
 import * as crypto from 'node:crypto';
 import { DetectedDrive, DriveWatcher, MARKER, ejectVolume, mountVolume, inspectMount } from './drives';
 import { Uploads, checkFolder, describe } from './importer';
+import { UploadList, Uploads as UploadItems } from './upload-list';
 import { DriveStack, OpenContext, STEP } from './stack';
 import { Choice } from './save';
 import { NetError, NetMount, NetworkDrive, NetworkWatcher, parseAddress, sameShare } from './network';
 import { ImmichApi, ImmichUser } from './immich';
 import { SecretStore } from './secrets';
 import {
-  AppConfig, KnownDrive, checkPin, deepMerge, easyPassword, hashPin, isEasyPassword, loadConfig, nextFreePort, randomSecret, saveConfig,
+  AppConfig, KnownDrive, checkPin, deepMerge, easyPassword, hashPin, isEasyPassword, loadConfig, nextFreePort, randomSecret, saveConfig, driveDir,
 } from './store';
 
 export type DriveStatus = 'idle' | 'starting' | 'open' | 'stopping' | 'error';
@@ -167,6 +168,45 @@ export class Library extends EventEmitter {
     this.emit('imports', this.importStatus);
   }
 
+  private uploadItems = new Map<string, UploadItems>(); // by drive id
+  private itemsOf(driveId: string) {
+    let u = this.uploadItems.get(driveId);
+    if (!u) this.uploadItems.set(driveId, u = new UploadItems(path.join(driveDir(driveId), 'uploads.json')));
+    return u;
+  }
+
+  /** For the list in the window: what was found in the folder, and how each one is doing. */
+  uploadList(driveId: string): UploadList & { folder: string | null; running: boolean; progress: number } {
+    return { ...this.itemsOf(driveId).list(), folder: this.cfg.drives[driveId]?.uploads?.folder || null, running: this.importing.has(driveId), progress: this.importProgress.get(driveId) || 0 };
+  }
+
+  private importProgress = new Map<string, number>(); // by drive id, from 0 to 1
+  private listTimers = new Map<string, NodeJS.Timeout>();
+  /** Tells the window, at most a few times per second: thousands of files can go by. */
+  private listChanged(driveId: string) {
+    if (this.listTimers.has(driveId)) return;
+    this.listTimers.set(driveId, setTimeout(() => { this.listTimers.delete(driveId); this.emit('upload-list', driveId, this.uploadList(driveId)); }, 250));
+  }
+
+  /** Small pictures for the list. None for a profile with a PIN: the list can be opened without it. */
+  async uploadThumbs(driveId: string, ids: string[]): Promise<Record<string, string>> {
+    const stack = this.stackFor(driveId), u = stack.drive.uploads, items = this.itemsOf(driveId);
+    if (!u || this.cfg.pins[`${driveId}/${u.userId}`]) return {};
+    const user = (await (await this.adminApi(stack)).listUsers()).find((x) => x.id === u.userId);
+    if (!user) return {};
+    const api = await this.userApi(stack, user);
+    const out: Record<string, string> = {};
+    try {
+      for (const id of ids.slice(0, 40).filter((x) => items.has(x))) {
+        const t = await api.thumbnail(id);
+        if (t) out[id] = `data:${t.mime};base64,${t.data.toString('base64')}`;
+      }
+    } finally { await api.logout(); }
+    return out;
+  }
+
+  checkUploads(driveId: string) { void this.importNow(this.stackFor(driveId)); }
+
   /** Looks in the uploads folder now, and again while the drive stays open: a phone may still be sending. */
   private async watchUploads(stack: DriveStack) {
     while (this.stacks.get(stack.drive.id) === stack) {
@@ -179,6 +219,8 @@ export class Library extends EventEmitter {
     const id = stack.drive.id, u = stack.drive.uploads;
     if (!u || this.importing.has(id) || this.closing.has(id)) return;
     this.importing.add(id);
+    const items = this.itemsOf(id);
+    this.listChanged(id);
     const open = () => this.stacks.get(id) === stack && !this.closing.has(id);
     try {
       const user = (await (await this.adminApi(stack)).listUsers()).find((x) => x.id === u.userId && !x.deletedAt);
@@ -186,7 +228,12 @@ export class Library extends EventEmitter {
       const api = await this.userApi(stack, user);
       try {
         if (!open()) return;
-        const r = await stack.importUploads(u.folder, (api as any).token, (done, total) => this.setImportStatus(id, `Moving phone uploads: ${done} of ${total}`));
+        const r = await stack.importUploads(u.folder, (api as any).token, (l) => {
+          items.take(l); this.listChanged(id);
+          if (l.type === 'found' && l.files.length) this.setImportStatus(id, `Phone uploads: ${l.files.length} found. Making sure they are complete…`);
+          if (l.type === 'progress') this.importProgress.set(id, l.done / l.total);
+          if (l.type === 'progress') this.setImportStatus(id, `Moving phone uploads: ${l.done} of ${l.total}`);
+        });
         if (r.error) console.error('phone uploads', r.error);
         const text = describe(r, u.folder);
         this.setImportStatus(id, text);
@@ -196,7 +243,7 @@ export class Library extends EventEmitter {
       if (!open()) return; // closing the drive stops the import
       console.error('phone uploads', e);
       this.setImportStatus(id, /ENOENT[^\n]*scandir/.test(e.stderr || '') ? `Phone uploads: the folder "${u.folder}" is not on the drive.` : 'Phone uploads could not be moved. They are safe in their folder and are tried again later.');
-    } finally { this.importing.delete(id); }
+    } finally { this.importing.delete(id); this.importProgress.delete(id); items.finish(); this.listChanged(id); }
   }
 
   async uploadsOptions(driveId: string) {
@@ -207,6 +254,7 @@ export class Library extends EventEmitter {
 
   async setUploads(driveId: string, uploads: Uploads | null) {
     const stack = this.stackFor(driveId);
+    while (this.importing.has(driveId)) { await stack.stopImport(); await new Promise((r) => setTimeout(r, 300)); } // it may be busy with the old folder
     await stack.setUploads(uploads && { folder: checkFolder(uploads.folder, stack.drive.dataSubdir), userId: String(uploads.userId) });
     saveConfig(this.cfg);
     this.setImportStatus(driveId, '');

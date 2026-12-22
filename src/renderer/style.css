@@ -195,3 +195,17 @@ button.primary .spinner { border-color: rgba(11,16,32,.25); border-top-color: #0
 .import-line { font-size: 13px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
 .import-line:empty { display: none; }
 .who .import-line { max-width: 620px; margin: 28px auto 0; }
+.who .import-line { cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; }
+.who .import-line:hover { color: var(--text); }
+.sheet.wide { width: min(620px, 92vw); }
+.uploads { display: flex; flex-direction: column; gap: 6px; max-height: 52vh; overflow-y: auto; }
+.uploads:empty { display: none; }
+.upload { display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 8px; border-radius: 12px; background: var(--panel2); flex: 0 0 auto; }
+.upic { width: 46px; height: 46px; flex: 0 0 46px; border-radius: 8px; overflow: hidden; background: var(--line); }
+.upic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.uinfo { min-width: 0; flex: 1; }
+.uname { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ustate { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+.uicon { width: 24px; text-align: center; font-weight: 700; color: var(--muted); }
+.upload.ok .uicon { color: #5fd39a; }
+.upload.kept .uicon, .upload.kept .ustate { color: #f0b35a; }

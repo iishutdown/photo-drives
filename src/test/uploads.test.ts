@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import { Line, dateOf, isComplete, run } from '../importer/run';
 import { checkFolder, describe, importProgram, parseUploads } from '../main/importer';
 import { parseInfo } from '../main/save';
+import { Uploads } from '../main/upload-list';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'pdu-'));
 const box = (type: string, body: Buffer) => { const h = Buffer.alloc(8); h.writeUInt32BE(8 + body.length); h.write(type, 4, 'latin1'); return Buffer.concat([h, body]); };
@@ -84,7 +85,9 @@ async function tryImport(wrong: Parameters<typeof fakeImmich>[1] = {}, during?: 
   const p = run({ url: immich.url, token: 't', folder, data, quietMs: 150 }, (l) => lines.push(l));
   if (during) setTimeout(() => during(folder), 50);
   await p; immich.close();
-  return { left: fs.readdirSync(folder, { recursive: true }).map(String).filter((f) => f !== 'Favorites').sort(), end: lines.pop() as Extract<Line, { type: 'end' }>, folder };
+  const list = new Uploads(path.join(drive, 'pc', 'uploads.json')); lines.forEach((l) => list.take(l)); list.finish();
+  const states = Object.fromEntries(list.list().items.map((i) => [i.name, i.state]));
+  return { lines, list, states, remembered: new Uploads(path.join(drive, 'pc', 'uploads.json')).list(), left: fs.readdirSync(folder, { recursive: true }).map(String).filter((f) => f !== 'Favorites').sort(), end: lines.pop() as Extract<Line, { type: 'end' }>, folder };
 }
 const ALL = Object.keys(SAMPLES).map((n) => path.join('Favorites', n)).sort();
 const linux = { skip: process.platform === 'win32' }; // it always runs in a Linux container
@@ -92,17 +95,23 @@ const linux = { skip: process.platform === 'win32' }; // it always runs in a Lin
 test('photos leave the folder once their copy is good', linux, async () => {
   const r = await tryImport();
   assert.deepEqual(r.left, []); assert.equal(r.end.moved, 4);
+  assert.deepEqual(r.lines.filter((l) => l.type === 'item' && l.index === 0).map((l) => (l as any).state), ['checking', 'copying', 'verifying', 'moved']);
+  assert.deepEqual(r.states, Object.fromEntries(ALL.map((f) => [f, 'moved'])));
+  assert.deepEqual(r.remembered.counts, { waiting: 0, done: 4, kept: 0 }); // after the app was closed
+  assert.ok(r.remembered.items.every((i) => i.id && r.list.has(i.id)));
 });
 test('nothing leaves the folder when the copy is damaged or Immich fails', linux, async () => {
   const a = await tryImport({ damage: true });
   assert.deepEqual(a.left, ALL); assert.equal(a.end.kept.different, 4);
   const b = await tryImport({ down: true });
+  assert.ok(ALL.every((f) => b.states[f] === 'failed'));
   assert.deepEqual(b.left, ALL); assert.equal(b.end.kept.failed, 4); assert.ok(b.end.error);
 });
 test('a file that is still growing, and one from the trash, stay', linux, async () => {
   const trashed = crypto.createHash('sha1').update(SAMPLES['d.png']).digest('hex');
   const r = await tryImport({ trashed }, (f) => fs.appendFileSync(path.join(f, 'Favorites', 'a.JPG'), 'more'));
   assert.deepEqual(r.left, [path.join('Favorites', 'a.JPG'), path.join('Favorites', 'd.png')]);
+  assert.deepEqual(r.list.list().items.map((i) => i.state).sort(), ['moved', 'moved', 'trashed', 'unfinished']);
   assert.equal(r.end.kept.unfinished, 1); assert.equal(r.end.kept.trashed, 1); assert.equal(r.end.moved, 2);
 });
 
@@ -125,4 +134,17 @@ test('the summary says what stayed and why', () => {
   const end = { type: 'end' as const, moved: 1, duplicates: 2, other: 0, kept: { unfinished: 1, trashed: 0, different: 0, failed: 0 } };
   assert.equal(describe(end, 'F'), '1 item moved from "F" into your library. 2 were already in your library, so the extra copies were removed. 1 is not completely uploaded yet and stayed in the folder.');
   assert.equal(describe({ ...end, moved: 0, duplicates: 0, kept: { ...end.kept, unfinished: 0 } }, 'F'), '');
+});
+
+test('the upload list: what happens now first, an interrupted run is not lost, long lists are cut', () => {
+  const u = new Uploads(path.join(tmp(), 'u.json'));
+  const files = Array.from({ length: 700 }, (_, i) => ({ name: `p${String(i).padStart(3, '0')}.jpg`, size: 1, mtimeMs: 1 }));
+  u.take({ type: 'found', files });
+  u.take({ type: 'item', index: 0, state: 'moved', id: 'a' }); u.take({ type: 'item', index: 1, state: 'trashed' }); u.take({ type: 'item', index: 600, state: 'copying' });
+  const l = u.list();
+  assert.deepEqual(l.items.slice(0, 3).map((i) => i.state), ['copying', 'trashed', 'found']);
+  assert.deepEqual([l.items.length, l.more, l.counts], [500, 200, { waiting: 698, done: 1, kept: 1 }]);
+  u.finish(); assert.equal(u.list().counts.kept, 699);
+  u.take({ type: 'found', files: files.slice(5, 7) }); // the next look: only what is still in the folder
+  assert.deepEqual(u.list().counts, { waiting: 2, done: 1, kept: 0 });
 });

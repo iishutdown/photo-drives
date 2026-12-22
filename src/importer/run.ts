@@ -20,7 +20,11 @@ export interface Job {
 
 /** Why a file was left in the folder. */
 export type Kept = 'unfinished' | 'trashed' | 'different' | 'failed';
+/** How a file is doing: on its way, in the library ('duplicates': it was there already), or left in the folder. */
+export type ItemState = 'found' | 'checking' | 'copying' | 'verifying' | 'moved' | 'duplicates' | Kept;
 export type Line =
+  | { type: 'found'; files: { name: string; size: number; mtimeMs: number }[] }
+  | { type: 'item'; index: number; state: ItemState; id?: string }
   | { type: 'progress'; done: number; total: number }
   | { type: 'end'; moved: number; duplicates: number; other: number; kept: Record<Kept, number>; error?: string };
 
@@ -182,15 +186,19 @@ export async function run(job: Job, say: (l: Line) => void): Promise<void> {
     }
   };
 
+  type Now = (state: ItemState, id?: string) => void;
+
   /** The only place that deletes anything. */
-  const remove = async <T>(f: Found, id: string, sum: string, done: T): Promise<T | Kept> => {
+  const remove = async <T>(f: Found, id: string, sum: string, done: T, now: Now): Promise<T | Kept> => {
+    now('verifying', id);
     if (!(await sameInLibrary(id, sum))) return 'different';
     if (!unchanged(f)) return 'unfinished';
     fs.unlinkSync(f.file);
     return done;
   };
 
-  const one = async (f: Found): Promise<'moved' | 'duplicates' | Kept> => {
+  const one = async (f: Found, now: Now): Promise<'moved' | 'duplicates' | Kept> => {
+    now('checking');
     if (!unchanged(f) || !isComplete(f.file)) return 'unfinished';
     const sum = await sha1(fs.createReadStream(f.file));
     if (!unchanged(f)) return 'unfinished';
@@ -200,32 +208,36 @@ export async function run(job: Job, say: (l: Line) => void): Promise<void> {
     if (known.action === 'reject') { // the library has it already, or had it until it was put in the trash
       if (known.reason !== 'duplicate') throw new Error(`Immich refused the file: ${known.reason}`);
       if (known.isTrashed) return 'trashed';
-      return remove(f, known.assetId, sum, 'duplicates');
+      return remove(f, known.assetId, sum, 'duplicates', now);
     }
+    now('copying');
     const form = new FormData();
     const date = dateOf(path.basename(f.file), f.mtimeMs).toISOString();
     form.set('fileCreatedAt', date); form.set('fileModifiedAt', date);
     form.set('filename', path.basename(f.file));
     form.set('assetData', await fs.openAsBlob(f.file), path.basename(f.file));
     const { id, status } = await api('POST', '/assets', { body: form });
-    return remove(f, id, sum, status === 'duplicate' ? 'duplicates' : 'moved');
+    return remove(f, id, sum, status === 'duplicate' ? 'duplicates' : 'moved', now);
   };
 
   const types = await api('GET', '/server/media-types');
   const { files, other } = findFiles(job.folder, new Set([...types.image, ...types.video]));
   end.other = other;
+  say({ type: 'found', files: files.map((f) => ({ name: path.relative(job.folder, f.file), size: f.size, mtimeMs: f.mtimeMs })) });
   if (files.length) {
     await new Promise((r) => setTimeout(r, job.quietMs));
     let done = 0, next = 0, inARow = 0;
     say({ type: 'progress', done, total: files.length });
     await Promise.all([1, 2].map(async () => {
       while (next < files.length && inARow < 5) { // the drive or Immich is gone: no use trying the rest
-        const f = files[next++];
+        const index = next++;
+        const now: Now = (state, id) => say({ type: 'item', index, state, id });
         let r: Awaited<ReturnType<typeof one>>;
-        try { r = await one(f); inARow = 0; }
+        try { r = await one(files[index], now); inARow = 0; }
         catch (e: any) { r = 'failed'; inARow++; end.kept.failed++; (end as { error?: string }).error = e.message; }
         if (r === 'moved' || r === 'duplicates') end[r]++;
         else if (r !== 'failed') end.kept[r]++;
+        now(r);
         say({ type: 'progress', done: ++done, total: files.length });
       }
     }));

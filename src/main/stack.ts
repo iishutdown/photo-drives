@@ -8,6 +8,7 @@ import { RunOpts, compose, docker, dockerPipe, gpuAvailable } from './docker';
 import { engineDriveDir, enginePath, engineSh, mountLetter, onWindows, unmountLetter } from './engine';
 import { ImmichApi } from './immich';
 import { ImportResult, QUIET_MS, Uploads, importProgram, parseUploads } from './importer';
+import type { Line } from '../importer/run';
 import { NetMount } from './network';
 import { Choice, SAVE_DIR, SAVE_FILE, SAVE_INFO, SaveInfo, decideSource, libraryPort, parseInfo } from './save';
 import { KnownDrive, PinRecord, driveDir, randomSecret } from './store';
@@ -308,7 +309,7 @@ export class DriveStack {
   }
 
   /** Moves what is in the uploads folder into Immich. `token` is the profile's sign-in. */
-  async importUploads(folder: string, token: string, onProgress: (done: number, total: number) => void): Promise<ImportResult> {
+  async importUploads(folder: string, token: string, onLine: (l: Line) => void): Promise<ImportResult> {
     await this.stopImport(); // one that an earlier crash left behind
     if (this.closed) throw new Error('the drive is being closed');
     let result: ImportResult | null = null;
@@ -316,8 +317,9 @@ export class DriveStack {
       '--entrypoint', 'node', this.image, '--input-type=commonjs', '-'], {
       input: importProgram({ url: 'http://immich-server:2283', token, folder: `/drive/${folder}`, data: path.posix.join('/drive', this.drive.dataSubdir), quietMs: QUIET_MS }),
       onLine: (l) => {
-        const line = JSON.parse(l);
-        if (line.type === 'progress') onProgress(line.done, line.total); else result = line;
+        const line: Line = JSON.parse(l);
+        if (line.type === 'end') result = line;
+        onLine(line);
       },
     });
     if (!result) throw new Error('the import stopped before it was done');

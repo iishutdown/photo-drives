@@ -8,7 +8,7 @@ A desktop app (Linux and Windows) that shows the photos on your external drives 
 - Clicking a profile opens the full Immich interface for that account, with no password to type.
 - Global settings (jobs, machine learning, video transcoding, thumbnails) apply to every drive and can be changed with no drive connected.
 - "Connect your phone" shows a QR code that signs your phone into Immich over your Wi-Fi, so it can upload. It also shows a login for the Immich mobile app.
-- "Phone uploads" picks a folder on the drive that something else fills, such as Free's phone app through a Freebox, and the profile its photos belong to. While the drive is open, new photos and videos in it are moved into that profile, and Immich makes the thumbnails, faces and smart search as usual. A drive with such a folder opens by itself when the app starts.
+- "Phone uploads" picks a folder on the drive that something else fills, such as Free's phone app through a Freebox, and the profile its photos belong to. While the drive is open, new photos and videos in it are moved into that profile, and Immich makes the thumbnails, faces and smart search as usual. A list shows each one as it is found, moved or left behind, and why. A drive with such a folder opens by itself when the app starts.
 - Uses the NVIDIA GPU for AI (CUDA) and video encoding (NVENC) when available.
 
 Behind the scenes, each drive gets its own Immich stack in Docker (currently Immich v4.0.0). The photos stay on the drive. The database lives on the computer (Linux: `~/.local/share/photo-drives/`; Windows: inside the app's own WSL distribution).

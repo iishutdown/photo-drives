@@ -1,4 +1,4 @@
-/* global pd, SETTINGS_SCHEMA, addDrive, removeDrive, networkLogin, disconnectDrive, connectPhone, openingProgress, trackOpening, withBusy, profileSkeleton, askBeforeOpening, phoneUploads, importLine, openForUploads */
+/* global pd, SETTINGS_SCHEMA, addDrive, removeDrive, networkLogin, disconnectDrive, connectPhone, openingProgress, trackOpening, withBusy, profileSkeleton, askBeforeOpening, phoneUploads, importLine, openForUploads, updateUploadsButton */
 'use strict';
 
 // ---------- tiny DOM helper (text is always set as text, never as HTML) ----------
@@ -312,6 +312,7 @@ async function openProfile(p, tile) {
     who.replaceChildren(avatarEl(p, 'mini'), p.name);
     document.getElementById('vb-drive').textContent = state.drive.name;
     document.getElementById('viewerbar').classList.remove('hidden');
+    updateUploadsButton();
     app.replaceChildren();
   } catch (e) { wait(false); toast(e.message, 8000); }
 }
@@ -322,6 +323,7 @@ function leaveViewer() {
   if (state.drive) loadProfiles(); else renderHome();
 }
 document.getElementById('vb-back').onclick = leaveViewer;
+document.getElementById('vb-uploads').onclick = phoneUploads;
 document.getElementById('vb-phone').onclick = () => connectPhone(state.current);
 
 // ---------- settings ----------
