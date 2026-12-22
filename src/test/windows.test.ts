@@ -27,7 +27,7 @@ test('PowerShell scripts keep quotes, accents and exit codes', { skip }, async (
 test('the app window opens and shows the setup or the home screen', { skip, timeout: 90_000 }, async () => {
   const { _electron } = require('playwright-core');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pd-'));
-  const app = await _electron.launch({ args: ['.'], cwd: path.join(__dirname, '..', '..'), env: { ...process.env, PHOTO_DRIVES_HOME: home } });
+  const app = await _electron.launch({ args: ['.', `--user-data-dir=${path.join(home, 'profile')}`], cwd: path.join(__dirname, '..', '..'), env: { ...process.env, PHOTO_DRIVES_HOME: home } });
   const win = await app.firstWindow();
   await win.waitForSelector('#engine-go, #add-drive', { timeout: 30_000 });
   await win.waitForTimeout(3000);
