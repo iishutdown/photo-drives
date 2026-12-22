@@ -43,6 +43,16 @@ export class Uploads {
     for (const i of this.items.values()) if (isWaiting(i.state)) i.state = 'failed';
     const done = [...this.items.values()].filter((i) => isDone(i.state)).sort((a, b) => b.at - a.at);
     for (const i of done.splice(REMEMBER)) this.items.delete(i.key);
+    this.save(done);
+  }
+
+  /** Forgets what was moved. Only the list changes: no photo is touched, and what is still in the folder stays listed. */
+  clearHistory() {
+    for (const [k, i] of this.items) if (isDone(i.state)) this.items.delete(k);
+    this.save([]);
+  }
+
+  private save(done: UploadItem[]) {
     try { fs.mkdirSync(path.dirname(this.file), { recursive: true }); fs.writeFileSync(this.file, JSON.stringify(done)); } catch (e) { console.error('upload list', e); }
   }
 

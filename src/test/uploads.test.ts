@@ -87,7 +87,10 @@ async function tryImport(wrong: Parameters<typeof fakeImmich>[1] = {}, during?: 
   await p; immich.close();
   const list = new Uploads(path.join(drive, 'pc', 'uploads.json')); lines.forEach((l) => list.take(l)); list.finish();
   const states = Object.fromEntries(list.list().items.map((i) => [i.name, i.state]));
-  return { lines, list, states, remembered: new Uploads(path.join(drive, 'pc', 'uploads.json')).list(), left: fs.readdirSync(folder, { recursive: true }).map(String).filter((f) => f !== 'Favorites').sort(), end: lines.pop() as Extract<Line, { type: 'end' }>, folder };
+  const remembered = new Uploads(path.join(drive, 'pc', 'uploads.json')).list();
+  const cleared = new Uploads(path.join(drive, 'pc', 'uploads.json')); cleared.clearHistory();
+  assert.equal(new Uploads(path.join(drive, 'pc', 'uploads.json')).list().items.length, 0); // it stays empty after a restart
+  return { lines, list, states, remembered, left: fs.readdirSync(folder, { recursive: true }).map(String).filter((f) => f !== 'Favorites').sort(), end: lines.pop() as Extract<Line, { type: 'end' }>, folder };
 }
 const ALL = Object.keys(SAMPLES).map((n) => path.join('Favorites', n)).sort();
 const linux = { skip: process.platform === 'win32' }; // it always runs in a Linux container
@@ -147,4 +150,7 @@ test('the upload list: what happens now first, an interrupted run is not lost, l
   u.finish(); assert.equal(u.list().counts.kept, 699);
   u.take({ type: 'found', files: files.slice(5, 7) }); // the next look: only what is still in the folder
   assert.deepEqual(u.list().counts, { waiting: 2, done: 1, kept: 0 });
+  u.clearHistory(); // in the middle of a run: what is on its way stays, and is still followed
+  assert.deepEqual(u.list().counts, { waiting: 2, done: 0, kept: 0 });
+  u.take({ type: 'item', index: 0, state: 'moved', id: 'b' }); assert.equal(u.list().counts.done, 1);
 });

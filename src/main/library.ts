@@ -205,6 +205,8 @@ export class Library extends EventEmitter {
     return out;
   }
 
+  clearUploadHistory(driveId: string) { this.itemsOf(driveId).clearHistory(); this.listChanged(driveId); }
+
   checkUploads(driveId: string) { void this.importNow(this.stackFor(driveId)); }
 
   /** Looks in the uploads folder now, and again while the drive stays open: a phone may still be sending. */

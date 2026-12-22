@@ -141,6 +141,7 @@ app.whenReady().then(() => {
   handle('uploads:status', () => lib.importStatus);
   handle('uploads:list', (driveId: string) => lib.uploadList(driveId));
   handle('uploads:thumbs', (driveId: string, ids: string[]) => lib.uploadThumbs(driveId, ids));
+  handle('uploads:clear', (driveId: string) => lib.clearUploadHistory(driveId));
   handle('uploads:check', (driveId: string) => lib.checkUploads(driveId));
   handle('uploads:options', (driveId: string) => lib.uploadsOptions(driveId));
   handle('uploads:set', (driveId: string, uploads: any) => lib.setUploads(driveId, uploads));

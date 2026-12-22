@@ -80,6 +80,7 @@ async function phoneUploads() {
     const bar = h('div', { class: 'progress' }, fill);
     const box = h('div', { class: 'uploads' });
     const again = h('button', { onclick: () => pd.call('uploads:check', drive.id).catch((e) => toast(e.message)) }, 'Look again');
+    const clear = h('button', { class: 'small', title: 'Empties this list only. Your photos stay in your library.', onclick: () => pd.call('uploads:clear', drive.id).catch((e) => toast(e.message)) }, 'Clear history');
     const rows = new Map(); // key -> { el, pic, text, icon, state }
     let list = first, open = true, asking = false;
 
@@ -95,6 +96,7 @@ async function phoneUploads() {
       bar.style.display = list.running && waiting ? '' : 'none';
       fill.style.width = `${Math.round(100 * list.progress)}%`;
       again.disabled = list.running;
+      clear.style.display = done ? '' : 'none';
       const seen = new Set();
       list.items.forEach((i, n) => {
         seen.add(i.key);
@@ -136,7 +138,7 @@ async function phoneUploads() {
     const timer = setInterval(pictures, 2000);
     b.classList.add('wide');
     b.onclose = () => { open = false; b.classList.remove('wide'); uploadListeners.delete(follow); clearInterval(timer); };
-    b.append(h('h3', {}, 'Phone uploads'), h('div', { class: 'muted', style: 'font-size:13px' }, `From "${first.folder}"`), summary, bar, box, more,
+    b.append(h('h3', {}, 'Phone uploads'), h('div', { class: 'muted', style: 'font-size:13px' }, `From "${first.folder}"`), h('div', { class: 'row usum' }, summary, h('div', { class: 'spacer' }), clear), bar, box, more,
       h('div', { class: 'actions' }, h('button', { class: 'ghost', onclick: chooseUploads }, 'Change folder'), h('div', { class: 'spacer' }), again, h('button', { class: 'primary', onclick: close }, 'Close')));
     draw(); void pictures();
   });

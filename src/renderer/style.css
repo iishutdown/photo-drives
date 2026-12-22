@@ -209,3 +209,4 @@ button.primary .spinner { border-color: rgba(11,16,32,.25); border-top-color: #0
 .uicon { width: 24px; text-align: center; font-weight: 700; color: var(--muted); }
 .upload.ok .uicon { color: #5fd39a; }
 .upload.kept .uicon, .upload.kept .ustate { color: #f0b35a; }
+.usum { min-height: 30px; }
