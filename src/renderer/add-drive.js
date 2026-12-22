@@ -1,4 +1,4 @@
-/* global pd, h, svg, modal, toast, state, renderHome, searching, withBusy, setupDrive, openDrive, fmtBytes, ICON_DRIVE, ICON_NETWORK */
+/* global pd, icon, h, svg, modal, toast, state, renderHome, searching, withBusy, setupDrive, openDrive, fmtBytes, ICON_DRIVE, ICON_NETWORK */
 'use strict';
 // "Add drive": a drive plugged into this computer, or a shared drive on the home network.
 
@@ -8,11 +8,11 @@ function addDrive() {
 
 function chooseKind(b, close) {
   b.onclose = null;
-  const option = (icon, title, text, onclick) => h('button', { class: 'choice', onclick }, svg(icon),
-    h('div', {}, h('div', { class: 'name' }, title), h('div', { class: 'muted' }, text)));
-  b.replaceChildren(h('h3', {}, 'Add a drive'),
-    option(ICON_DRIVE, 'On this computer', 'A USB drive plugged into this computer.', () => localDrives(b, close)),
-    option(ICON_NETWORK, 'On my network', 'A drive plugged into your router (like a Freebox), or shared by another computer.', () => findServers(b, close)),
+  const option = (art, title, text, onclick) => h('button', { class: 'choice', onclick }, svg(art),
+    h('div', {}, h('div', { class: 'name' }, title), h('div', { class: 'muted' }, text)), icon('forward'));
+  b.replaceChildren(h('h3', {}, 'Add a Drive'),
+    option(ICON_DRIVE, 'On This Computer', 'A USB drive plugged into this computer.', () => localDrives(b, close)),
+    option(ICON_NETWORK, 'On My Network', 'A drive plugged into your router (like a Freebox), or shared by another computer.', () => findServers(b, close)),
     h('div', { class: 'actions' }, h('button', { onclick: close }, 'Cancel')));
 }
 
@@ -40,7 +40,7 @@ function localDrives(b, close) {
   draw();
   const timer = setInterval(draw, 1000);
   b.onclose = () => clearInterval(timer);
-  b.replaceChildren(h('h3', {}, 'Drives on this computer'), list,
+  b.replaceChildren(h('h3', {}, 'Drives on This Computer'), list,
     h('div', { class: 'actions' }, h('button', { onclick: () => { clearInterval(timer); chooseKind(b, close); } }, 'Back')));
 }
 
@@ -65,9 +65,9 @@ function findServers(b, close) {
     list.replaceChildren(...found.map((s) => h('button', { class: 'choice enter', onclick: () => (s.sharing ? chooseShare(b, close, s) : (err.textContent = FREEBOX_OFF)) }, svg(ICON_NETWORK),
       h('div', {}, h('div', { class: 'name' }, s.name), h('div', { class: 'muted' }, s.sharing ? s.host : 'File sharing is turned off')))));
     if (!found.length) list.append(h('div', { class: 'muted' }, 'Nothing that shares files was found.'));
-    list.append(h('button', { class: 'small ghost', style: 'align-self:flex-start', onclick: search }, '↻ Search again'));
+    list.append(h('button', { class: 'small ghost', style: 'align-self:flex-start', onclick: search }, icon('again'), 'Search Again'));
   };
-  b.replaceChildren(h('h3', {}, 'Drives on your network'), list,
+  b.replaceChildren(h('h3', {}, 'Drives on Your Network'), list,
     h('label', {}, 'Or type its address', address), err,
     h('div', { class: 'actions' }, h('button', { onclick: () => chooseKind(b, close) }, 'Back'), h('button', { class: 'primary', onclick: next }, 'Next')));
   search();
@@ -107,7 +107,7 @@ async function chooseShare(b, close, server) {
     }
     again.disabled = false;
   };
-  const again = h('button', { onclick: load }, '↻ Refresh');
+  const again = h('button', { onclick: load }, icon('again'), 'Refresh');
   const next = () => { if (typed.value.trim()) pick(typed.value.trim()); else load(); };
   for (const i of [typed, login.name, login.pass]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') next(); });
   b.replaceChildren(h('h3', {}, server.name), list, login.box,
@@ -141,7 +141,7 @@ async function connectShare(b, close, server, address, password) {
   };
   go.onclick = connect;
   for (const i of [login.name, login.pass]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') connect(); });
-  b.replaceChildren(h('h3', {}, 'Connect to the drive'), h('div', { class: 'muted', style: 'overflow-wrap:anywhere' }, address), status, login.box, err,
+  b.replaceChildren(h('h3', {}, 'Connect to the Drive'), h('div', { class: 'muted', style: 'overflow-wrap:anywhere' }, address), status, login.box, err,
     h('div', { class: 'actions' }, h('button', { onclick: () => findServers(b, close) }, 'Back'), go));
   await connect();
 }
@@ -166,7 +166,7 @@ function removeDrive(d) {
       catch (e) { err.textContent = e.message; }
     }) }, 'Remove');
     b.append(h('h3', {}, `Remove ${d.known ? d.known.name : d.label}?`),
-      h('p', { class: 'muted', style: 'margin:0' }, 'It only leaves this screen. Nothing on the drive is deleted, and you can bring it back with Add drive.'), err,
+      h('p', { class: 'muted', style: 'margin:0' }, 'It only leaves this screen. Nothing on the drive is deleted, and you can bring it back with Add Drive.'), err,
       h('div', { class: 'actions' }, h('button', { onclick: close }, 'Cancel'), go));
   });
 }

@@ -1,0 +1,60 @@
+/*
+ * The Apple-style look on Immich's own pages (v4.0.0). Added when a profile is shown (dressImmich in main.ts);
+ * nothing in Immich is changed. It only recolours, rounds and tightens: every control stays where Immich puts it.
+ */
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Adwaita Sans", Inter, Ubuntu, Roboto, sans-serif;
+  --default-font-family: var(--font-sans);
+  --navbar-height: 60px;
+  --immich-primary: 0 98 206; --immich-dark-primary: 90 171 255;
+  --immich-dark-bg: 22 22 24; --immich-dark-gray: 44 44 47;
+  --pd-fill: rgba(120, 120, 128, .14); --pd-panel: #f2f2f7; --pd-hover: rgba(120, 120, 128, .12);
+  letter-spacing: 0;
+}
+:root:not(.dark) { --immich-ui-primary: #0062ce; --immich-ui-primary-500: #0062ce; --immich-ui-dark: #1c1c1e; }
+:root.dark {
+  --immich-ui-primary: #5aabff; --immich-ui-primary-500: #5aabff; --immich-ui-dark: #f2f2f7; --immich-ui-light: #161618;
+  --pd-fill: rgba(120, 120, 128, .28); --pd-panel: #232326; --pd-hover: rgba(120, 120, 128, .2);
+  background-color: #161618;
+}
+body:not(.asset-viewer-open) { background-color: var(--immich-ui-light); }
+
+/* toolbar: no line under it, a round search field */
+#dashboard-navbar > .grid { border-bottom: 0; }
+#dashboard-navbar img[alt="Immich logo"] { height: 40px; }
+#main-search-bar { height: 40px; padding-block: 0; border: 0; border-radius: 999px; background: var(--pd-fill); }
+#main-search-bar[aria-expanded="true"] { background: var(--pd-panel); }
+#dashboard-navbar figure { width: 34px; height: 34px; border: 0; box-shadow: none; }
+
+/* sidebar: one inset panel, with the current place filled in */
+@media (min-width: 850px) {
+  #sidebar { background: transparent; padding: 4px 8px 10px 10px; }
+  #sidebar > .flex { background: var(--pd-panel); border-radius: 20px; padding: 10px 8px; gap: 1px; }
+}
+#sidebar a[href] { border-radius: 10px; padding-block: 8px; padding-inline-start: 26px; }
+#sidebar a[title] { padding-block: 6px; padding-inline: 44px 10px; }
+#sidebar a[href]:hover { background: var(--pd-hover); color: inherit; }
+#sidebar a[aria-current="page"], #sidebar a[aria-current="page"]:hover { background: var(--immich-ui-primary); color: #fff; }
+.dark #sidebar a[aria-current="page"], .dark #sidebar a[aria-current="page"]:hover { background: #0974df; }
+#sidebar a a, #sidebar p { font-weight: 600; }
+#sidebar .ms-4.mt-auto { margin-inline: 4px; border-radius: 14px; }
+#sidebar .min-w-52 { min-width: 0; padding-inline: 12px; }
+#sidebar a[href="/admin/backups"] { padding: 10px 12px; border-radius: 0; }
+#sidebar { scrollbar-width: thin; scrollbar-color: var(--pd-fill) transparent; }
+
+/* photos: dates read as headings, and photos keep the page to themselves */
+[data-testid="timeline-day"] > .flex { font-size: 1.0625rem; font-weight: 600; letter-spacing: -.01em; }
+[data-image-grid] img { background-color: var(--pd-fill); }
+
+/* albums and people */
+[data-testid="album-card"] { border: 0; border-radius: 22px; }
+[data-testid="album-card"]:hover { background: var(--pd-hover); }
+[data-testid="album-card"] img { border-radius: 14px; box-shadow: none; }
+fieldset.flex { border-radius: 999px; background: var(--pd-fill); padding: 3px; }
+fieldset.flex label { border-radius: 999px !important; }
+fieldset.flex label:hover { background: var(--pd-hover); }
+fieldset.flex input:checked + label { background: #fff; color: #000; box-shadow: 0 1px 4px rgba(0, 0, 0, .16); }
+.dark fieldset.flex input:checked + label { background: #636366; color: #fff; }
+
+button[data-button-root].rounded-xl, button[data-button-root].rounded-lg, a[data-button-root].rounded-xl { border-radius: 999px; }
+@media (prefers-contrast: more) { #sidebar > .flex { box-shadow: inset 0 0 0 1px currentColor; } }

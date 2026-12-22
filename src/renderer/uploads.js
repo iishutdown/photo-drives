@@ -1,4 +1,4 @@
-/* global pd, h, state, modal, withBusy, toast, openDrive, fmtBytes */
+/* global pd, icon, h, state, modal, withBusy, toast, openDrive, fmtBytes */
 'use strict';
 // "Phone uploads": choosing the folder that is moved into a profile, and showing how that goes (see main/importer.ts).
 let importStatus = {}; // by drive id
@@ -22,7 +22,7 @@ function chooseUploads() {
   modal((b, close) => {
     const err = h('div', { class: 'err' });
     const wait = h('div', { class: 'row' }, h('span', { class: 'spinner' }), h('span', { class: 'muted' }, 'Looking at the folders on the drive…'));
-    b.append(h('h3', {}, 'Phone uploads'),
+    b.append(h('h3', {}, 'Phone Uploads'),
       h('p', { class: 'muted', style: 'margin:0;line-height:1.5' }, 'Choose the folder your phone uploads to, for example with the Freebox app. Each time this drive is open, new photos and videos in it are moved into the profile you pick. A photo only leaves the folder once its copy in the library has been checked.'),
       wait, err, h('div', { class: 'actions' }, h('button', { onclick: close }, 'Cancel')));
     pd.call('uploads:options', drive.id).then(({ folders, current, profiles }) => {
@@ -40,7 +40,7 @@ function chooseUploads() {
       });
       wait.replaceWith(h('label', {}, 'Folder on the drive', folder), h('label', {}, 'Move its photos to', user));
       b.querySelector('.actions').append(
-        current ? h('button', { onclick: set(null, 'Phone uploads are off. Nothing on the drive was changed.') }, 'Turn off') : '',
+        current ? h('button', { onclick: set(null, 'Phone uploads are off. Nothing on the drive was changed.') }, 'Turn Off') : '',
         h('button', { class: 'primary', onclick: set(true) }, 'Save'));
     }).catch((e) => { wait.remove(); err.textContent = e.message; });
   });
@@ -56,7 +56,7 @@ const UPLOAD_STATE = { // [text, look]
   different: ['The copy in your library is damaged, so this one stays in the folder', 'kept'],
   failed: ['Could not be moved, tried again later', 'kept'],
 };
-const LOOK_ICON = { wait: '○', ok: '✓', kept: '!' };
+const LOOK_ICON = { wait: 'wait', ok: 'check', kept: 'notice' };
 const uploadThumbs = new Map(); // photo id -> picture
 
 const uploadListeners = new Set();
@@ -79,8 +79,8 @@ async function phoneUploads() {
     const fill = h('div', { class: 'fill' });
     const bar = h('div', { class: 'progress' }, fill);
     const box = h('div', { class: 'uploads' });
-    const again = h('button', { onclick: () => pd.call('uploads:check', drive.id).catch((e) => toast(e.message)) }, 'Look again');
-    const clear = h('button', { class: 'small', title: 'Empties this list only. Your photos stay in your library.', onclick: () => pd.call('uploads:clear', drive.id).catch((e) => toast(e.message)) }, 'Clear history');
+    const again = h('button', { onclick: () => pd.call('uploads:check', drive.id).catch((e) => toast(e.message)) }, 'Look Again');
+    const clear = h('button', { class: 'small', title: 'Empties this list only. Your photos stay in your library.', onclick: () => pd.call('uploads:clear', drive.id).catch((e) => toast(e.message)) }, 'Clear History');
     const rows = new Map(); // key -> { el, pic, text, icon, state }
     let list = first, open = true, asking = false;
 
@@ -107,7 +107,7 @@ async function phoneUploads() {
           const [text, look] = UPLOAD_STATE[i.state];
           r.text.textContent = `${text} · ${fmtBytes(i.size)}`;
           r.el.className = `upload ${look}`;
-          r.icon.replaceChildren(look === 'busy' ? h('span', { class: 'spinner' }) : LOOK_ICON[look]);
+          r.icon.replaceChildren(look === 'busy' ? h('span', { class: 'spinner' }) : icon(LOOK_ICON[look]));
         }
         const src = i.id && uploadThumbs.get(i.id);
         if (src && !r.pic.firstChild) r.pic.append(h('img', { src, alt: '' }));
@@ -138,8 +138,8 @@ async function phoneUploads() {
     const timer = setInterval(pictures, 2000);
     b.classList.add('wide');
     b.onclose = () => { open = false; b.classList.remove('wide'); uploadListeners.delete(follow); clearInterval(timer); };
-    b.append(h('h3', {}, 'Phone uploads'), h('div', { class: 'muted', style: 'font-size:13px' }, `From "${first.folder}"`), h('div', { class: 'row usum' }, summary, h('div', { class: 'spacer' }), clear), bar, box, more,
-      h('div', { class: 'actions' }, h('button', { class: 'ghost', onclick: chooseUploads }, 'Change folder'), h('div', { class: 'spacer' }), again, h('button', { class: 'primary', onclick: close }, 'Close')));
+    b.append(h('h3', {}, 'Phone Uploads'), h('div', { class: 'muted', style: 'font-size:13px' }, `From "${first.folder}"`), h('div', { class: 'row usum' }, summary, h('div', { class: 'spacer' }), clear), bar, box, more,
+      h('div', { class: 'actions' }, h('button', { class: 'ghost', onclick: chooseUploads }, 'Change Folder'), h('div', { class: 'spacer' }), again, h('button', { class: 'primary', onclick: close }, 'Close')));
     draw(); void pictures();
   });
 }

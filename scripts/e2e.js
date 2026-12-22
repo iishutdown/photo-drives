@@ -30,7 +30,7 @@ fs.mkdirSync(out, { recursive: true });
   if (v64) fs.writeFileSync(path.resolve(out, '3-immich.png'), Buffer.from(v64, 'base64'));
   await win.click('#vb-back');
   await win.waitForSelector('.tile', { timeout: 60000 });
-  await win.click('text=⚙  Settings');
+  await win.click('[aria-label=Settings]');
   await win.waitForSelector('.settings section', { timeout: 30000 });
   await shot('4-settings');
   await app.close();

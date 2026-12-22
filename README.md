@@ -21,6 +21,10 @@ Behind the scenes, each drive gets its own Immich stack in Docker (currently Imm
 
 Network drives are mounted by Docker itself (a CIFS volume), so no administrator password is needed. Their login is kept with the app's other passwords, and Docker also stores it in the volume's settings on this computer. Removing a network drive from the app deletes nothing on it. Listing the shares uses `gio` on Linux and `smbclient`, inside the app's own Linux, on Windows; if that fails, type the share's name.
 
+## Look
+
+The look follows [apple-design-skill](https://github.com/dickwu/apple-design-skill) and Apple's Human Interface Guidelines. The colours, sizes and controls are in `src/renderer/style.css`, the symbols and the drive drawing in `icons.js`. `immich.css` gives Immich's own pages the same look when they are shown; Immich itself is not changed. Light and dark follow the computer, and above Immich they follow Immich's own setting.
+
 ## Requirements
 
 - Linux (tested on Ubuntu 26.04) or Windows 11

@@ -4,9 +4,9 @@
 let engineNow = 'ready';
 
 const ENGINE_TEXT = {
-  wsl: ['Set up Photo Drives', 'Photo Drives runs Immich in a small Linux that stays out of your way. Windows has to turn that feature on once. It will ask for your permission, then your PC has to restart.', 'Start setup'],
-  restart: ['Restart your PC to continue', 'Windows is ready to run Linux after a restart. Photo Drives opens again by itself and finishes the setup. Save your work in other apps first.', 'Restart now'],
-  engine: ['One more step', 'Photo Drives now downloads and installs what Immich needs. It takes a few minutes and about 1 GB. Immich itself is downloaded the first time you open a drive.', 'Finish setup'],
+  wsl: ['Set up Photo Drives', 'Photo Drives runs Immich in a small Linux that stays out of your way. Windows has to turn that feature on once. It will ask for your permission, then your PC has to restart.', 'Start Setup'],
+  restart: ['Restart your PC to continue', 'Windows is ready to run Linux after a restart. Photo Drives opens again by itself and finishes the setup. Save your work in other apps first.', 'Restart Now'],
+  engine: ['One more step', 'Photo Drives now downloads and installs what Immich needs. It takes a few minutes and about 1 GB. Immich itself is downloaded the first time you open a drive.', 'Finish Setup'],
 };
 
 /** Replaces the home screen while something is left to set up. */
@@ -23,9 +23,8 @@ function renderEngineSetup() {
       if (engineNow === 'ready') { toast('Photo Drives is ready.'); renderHome(); } else renderEngineSetup();
     } catch (e) { line.textContent = ''; err.textContent = e.message; }
   }) }, button);
-  app.replaceChildren(h('div', { class: 'page' },
-    h('div', { class: 'topline' }, h('div', { class: 'brand' }, svg(ICON_LOGO), 'Photo Drives')),
-    h('div', { class: 'empty enter' }, h('h1', {}, title), h('p', { style: 'max-width:520px' }, text), go, line, err)));
+  app.replaceChildren(h('header', { class: 'appbar' }), h('div', { class: 'page' },
+    h('div', { class: 'empty enter' }, svg(ICON_LOGO), h('h1', {}, title), h('p', { style: 'max-width:520px' }, text), go, line, err)));
 }
 
 pd.on('engine-progress', (m) => { const l = document.getElementById('engine-line'); if (l) l.textContent = m; });
@@ -39,13 +38,13 @@ function askBeforeOpening(d, info) {
   const say = {
     NOT_CLOSED: [`${name} was not closed on ${info.computer}`,
       `It was opened there on ${when(info.when)}. Anything changed there since the last save, like albums or new uploads, would be missing here. To keep it, open the drive on ${info.computer} and close it with Eject.`,
-      [['drive', 'Open it anyway']]],
-    CONFLICT: ['Which library do you want to keep?',
+      [['drive', 'Open It Anyway']]],
+    CONFLICT: ['Which Library Do You Want to Keep?',
       `${name} was changed on ${info.computer || 'another computer'} (saved ${when(info.when)}), and this computer has its own changes too. They can't be combined. Your photo files stay on the drive either way, but albums, people and uploads recorded only in the other one won't show.`,
-      [['local', 'Keep this computer\'s'], ['drive', `Use the one from ${info.computer || 'the drive'}`]]],
-    OLD_BACKUP: ['Open this library from its backup?',
+      [['local', 'Keep This Computer\'s'], ['drive', `Use the one from ${info.computer || 'the drive'}`]]],
+    OLD_BACKUP: ['Open This Library From Its Backup?',
       `This drive was last used by an older Photo Drives on another computer. Its newest backup is from ${when(info.when)}, so later changes and profile PINs would be missing here. To bring everything, update Photo Drives on that computer, open the drive there and close it with Eject.`,
-      [['drive', 'Open the backup']]],
+      [['drive', 'Open the Backup']]],
   }[info.kind];
   modal((b, close) => {
     b.append(h('h3', {}, say[0]), h('p', { class: 'muted', style: 'margin:0;line-height:1.5' }, say[1]),
