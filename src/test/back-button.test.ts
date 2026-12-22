@@ -37,7 +37,7 @@ app.whenReady().then(async () => {
   const shot = async (name) => { if (process.env.TEST_SHOTS) fs.writeFileSync(process.env.TEST_SHOTS + '/' + name + '.png', (await w.webContents.capturePage()).toPNG()); };
   // where the visible back button is
   const spot = async (name) => {
-    result.spots[name] = await js("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.startsWith('←') && x.getClientRects().length); if (!b) return null; const r = b.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()");
+    result.spots[name] = await js("(() => { const b = [...document.querySelectorAll('button')].find((x) => x.classList.contains('back') && x.getClientRects().length); if (!b) return null; const r = b.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()");
     await shot(name);
   };
   const press = (sel) => js("document.querySelector(" + JSON.stringify(sel) + ").click()");

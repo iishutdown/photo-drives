@@ -1,13 +1,14 @@
-/* global pd, h, modal, state, avatarEl, toast, renderProfiles, withBusy */
+/* global pd, icon, h, modal, state, avatarEl, toast, renderProfiles, withBusy */
 'use strict';
 // "Connect your phone": turns on sharing on the home network and shows a one-time QR code.
 window.phoneSharingOn = false;
+const phoneLabel = () => (window.phoneSharingOn ? [h('span', { class: 'live' }), 'Phone Sharing On'] : [icon('phone'), 'Connect Your Phone']);
 
 function setPhoneButtons(on) {
   window.phoneSharingOn = on;
   const vb = document.getElementById('vb-phone');
   vb.classList.toggle('on', on);
-  vb.textContent = on ? '📱 Phone sharing on' : '📱 Connect your phone';
+  vb.replaceChildren(...phoneLabel());
   if (state.screen === 'profiles') renderProfiles();
 }
 
@@ -26,12 +27,12 @@ async function connectPhone(preselect) {
     b.onclose = () => clearInterval(timer);
     const render = async () => {
       clearInterval(timer);
-      b.replaceChildren(h('h3', {}, '📱 Connect your phone'));
+      b.replaceChildren(h('h3', {}, 'Connect Your Phone'));
       if (!chosen) {
         b.append(h('p', { class: 'muted', style: 'margin:0' }, 'Whose photos will this phone open?'),
           h('div', { class: 'mini-tiles' }, ...profiles.map((p) =>
             h('button', { class: 'mini-tile', onclick: () => { chosen = p; render(); } }, avatarEl(p), h('span', {}, p.name)))),
-          h('div', { class: 'actions' }, h('button', { class: 'danger', onclick: stop }, 'Stop sharing'), h('button', { onclick: close }, 'Close')));
+          h('div', { class: 'actions' }, h('button', { class: 'danger', onclick: stop }, 'Stop Sharing'), h('button', { onclick: close }, 'Close')));
         return;
       }
       let link;
@@ -46,7 +47,7 @@ async function connectPhone(preselect) {
       timer = setInterval(tick, 1000); tick();
       b.append(
         h('div', { class: 'row', style: 'justify-content:center' }, avatarEl(chosen, 'mini'), h('b', {}, chosen.name),
-          profiles.length > 1 ? h('button', { class: 'ghost', onclick: () => { chosen = null; render(); } }, 'change') : null),
+          profiles.length > 1 ? h('button', { class: 'ghost', onclick: () => { chosen = null; render(); } }, 'Change') : null),
         h('img', { class: 'qr', src: link.qr, alt: 'QR code' }),
         h('div', { class: 'muted', style: 'text-align:center;font-size:13px' }, left),
         h('p', { style: 'margin:0;text-align:center' }, 'Scan with your phone\'s camera. It opens Immich, already signed in. Tap ', h('b', {}, 'Upload'), ' to send photos.'),
@@ -54,12 +55,12 @@ async function connectPhone(preselect) {
           h('li', {}, 'The phone must be on the same Wi-Fi as this computer.'),
           h('li', {}, 'In the phone browser, use "Add to Home screen" to get an Immich icon for next time.'),
           h('li', {}, 'Phones stay signed in, but only work while this drive is open here with sharing on.'),
-          h('li', {}, 'For automatic background backup, use the official Immich app: tap "Show login for the Immich app" below.')),
+          h('li', {}, 'For automatic background backup, use the official Immich app: tap "Show Login for the Immich App" below.')),
         h('div', { class: 'qr-url' }, link.url),
         appSection(),
         h('div', { class: 'actions' },
-          h('button', { class: 'danger', onclick: stop }, 'Stop sharing'),
-          h('button', { onclick: render }, 'New code'),
+          h('button', { class: 'danger', onclick: stop }, 'Stop Sharing'),
+          h('button', { onclick: render }, 'New Code'),
           h('button', { class: 'primary', onclick: close }, 'Done')));
     };
     // login details for the official Immich phone app (backs up in the background)
@@ -80,7 +81,7 @@ async function connectPhone(preselect) {
               copy(l.password)),
             h('div', { class: 'muted', style: 'font-size:12px' }, 'For background backup, turn on "Keep phone access on" in Settings.'));
         } catch (e) { toast(e.message, 8000); }
-      }) }, 'Show login for the Immich app');
+      }) }, 'Show Login for the Immich App');
       box.append(show);
       return box;
     };

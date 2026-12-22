@@ -1,4 +1,5 @@
-import { app, BrowserWindow, WebContentsView, dialog, ipcMain, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, WebContentsView, dialog, ipcMain, nativeTheme, safeStorage, session, shell } from 'electron';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { DriveWatcher } from './drives';
 import { discover, listShares, parseAddress } from './network';
@@ -7,6 +8,15 @@ import { engineState, restartWindows, setupEngine, stopEngine } from './engine';
 import { SecretStore } from './secrets';
 import { PhoneShare } from './phone';
 import * as QRCode from 'qrcode';
+import { STABLE_NAME, refuseIfOtherRuns } from './trial';
+
+// This trial is a second app that shows the same drives and settings as the normal one. The app passwords can
+// only be read with the normal app's name and profile folder (keyring entry, encryption key), so it uses those.
+app.setName(STABLE_NAME);
+if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), STABLE_NAME));
+const firstCopy = app.requestSingleInstanceLock();
+if (!firstCopy) app.exit(0);
+app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
 
 // Use the desktop keyring (GNOME Keyring / KWallet) for the app's passwords even when
 // Electron can't tell the desktop from the environment (e.g. started from a launcher).
@@ -21,6 +31,34 @@ let view: WebContentsView | null = null;
 let lib: Library;
 let phone: PhoneShare;
 
+// ---------------- light and dark ----------------
+let immichTheme = ''; // Immich's own setting while a profile is open
+const isDark = () => (immichTheme ? immichTheme === 'dark' : nativeTheme.shouldUseDarkColors);
+const windowButtons = () => ({ color: '#00000000', symbolColor: isDark() ? '#ffffff' : '#1c1c1e', height: TOPBAR });
+function applyTheme(theme = immichTheme) {
+  immichTheme = theme;
+  if (!win) return;
+  win.setBackgroundColor(isDark() ? '#161618' : '#f2f2f7');
+  if (process.platform === 'win32') win.setTitleBarOverlay(windowButtons());
+  win.webContents.send('viewer-theme', theme);
+}
+
+const immichCss = fs.readFileSync(path.join(__dirname, '../../src/renderer/immich.css'), 'utf8');
+/** Gives Immich the same look, and keeps the bar above it as light or dark as Immich itself. Nothing in Immich is changed or saved. */
+async function dressImmich(v: WebContentsView) {
+  const page = v.webContents;
+  await page.insertCSS(immichCss);
+  const url = page.getURL();
+  for (let seen = ''; view === v && !page.isDestroyed() && page.getURL().split('/')[2] === url.split('/')[2];) {
+    seen = await page.executeJavaScript(`new Promise((done) => {
+      const now = () => (document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+      if (now() !== ${JSON.stringify(seen)}) return done(now());
+      new MutationObserver((_, o) => { if (now() !== ${JSON.stringify(seen)}) { o.disconnect(); done(now()); } }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    })`);
+    if (view === v) applyTheme(seen);
+  }
+}
+
 function layoutView() {
   if (!win || !view) return;
   const [w, h] = win.getContentSize();
@@ -31,6 +69,7 @@ function closeView() {
   const v = view;
   view = null;
   if (!v) return;
+  applyTheme('');
   win?.contentView.removeChildView(v);
   if (v.webContents && !v.webContents.isDestroyed()) v.webContents.close();
 }
@@ -44,6 +83,7 @@ async function showImmich(driveId: string, userId: string, url: string, token: s
   }
   view = new WebContentsView({ webPreferences: { partition, contextIsolation: true, sandbox: true } });
   const shown = view;
+  shown.webContents.on('dom-ready', () => { dressImmich(shown).catch(() => undefined); }); // a page that goes away ends it
   shown.setVisible(false); // the profile screen keeps its loading animation until Immich has something to show
   view.webContents.setWindowOpenHandler(({ url: target }) => {
     if (target.startsWith(url)) view?.webContents.loadURL(target); else shell.openExternal(target);
@@ -60,8 +100,10 @@ async function showImmich(driveId: string, userId: string, url: string, token: s
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1400, height: 900, minWidth: 900, minHeight: 600, backgroundColor: '#0f0f12',
-    title: 'Photo Drives', icon: path.join(__dirname, '../../assets/icon.png'), autoHideMenuBar: true,
+    width: 1400, height: 900, minWidth: 900, minHeight: 600, backgroundColor: isDark() ? '#161618' : '#f2f2f7',
+    // Windows draws its own window buttons on the app's toolbar; elsewhere the desktop's normal title bar stays
+    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden' as const, titleBarOverlay: windowButtons() } : {}),
+    title: 'Photo Drives Trial', icon: path.join(__dirname, '../../assets/icon.png'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false },
   });
   win.on('resize', layoutView);
@@ -80,7 +122,11 @@ function handle(channel: string, fn: (...a: any[]) => any) {
   });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (!firstCopy) return;
+  try { await refuseIfOtherRuns(); }
+  catch (e: any) { dialog.showErrorBox('Photo Drives Trial', e.message); app.exit(0); return; }
+  nativeTheme.on('updated', () => applyTheme());
   const watcher = new DriveWatcher();
   lib = new Library(watcher, new SecretStore(safeStorage));
   lib.on('drives', (cards) => win?.webContents.send('drives', cards));
@@ -102,8 +148,8 @@ app.whenReady().then(() => {
   handle('engine:state', () => engineState());
   handle('engine:setup', () => setupEngine((m) => win?.webContents.send('engine-progress', m)));
   handle('engine:restart', () => restartWindows(process.execPath));
-  handle('drives:open', async (fsUuid: string, choice?: 'drive' | 'local') => { const k = await lib.openDrive(fsUuid, choice); await autoPhone(k.id); return k; });
-  handle('drives:setup', async (fsUuid: string, name: string, profile: string) => { const k = await lib.setupDrive(fsUuid, name, profile); await autoPhone(k.id); return k; });
+  handle('drives:open', async (fsUuid: string, choice?: 'drive' | 'local') => { await refuseIfOtherRuns(); const k = await lib.openDrive(fsUuid, choice); await autoPhone(k.id); return k; });
+  handle('drives:setup', async (fsUuid: string, name: string, profile: string) => { await refuseIfOtherRuns(); const k = await lib.setupDrive(fsUuid, name, profile); await autoPhone(k.id); return k; });
   handle('drives:close', async (id: string) => { closeView(); if (phone.driveId === id) await phone.stop(); await lib.closeDrive(id); });
   handle('drives:hide', async (id: string) => { if (phone.driveId === id) await phone.stop(); await lib.hideDrive(id); });
   handle('drives:eject', async (fsUuid: string) => { closeView(); await phone.stop(); await lib.ejectDrive(fsUuid); });

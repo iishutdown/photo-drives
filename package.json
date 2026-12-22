@@ -1,7 +1,7 @@
 {
-  "name": "photo-drives",
-  "productName": "Photo Drives",
-  "version": "1.3.1",
+  "name": "photo-drives-trial",
+  "productName": "Photo Drives Trial",
+  "version": "1.3.1-apple.1",
   "description": "Your photo drives, each with its own Immich library, with Netflix-style profiles",
   "main": "dist/main/main.js",
   "author": "iishutdown",
@@ -21,8 +21,8 @@
     "typescript": "^5.7.2"
   },
   "build": {
-    "appId": "local.photodrives.app",
-    "productName": "Photo Drives",
+    "appId": "local.photodrives.trial",
+    "productName": "Photo Drives Trial",
     "files": [
       "dist/main/**",
       "dist/importer/**",
@@ -37,7 +37,7 @@
       "category": "Graphics",
       "icon": "assets/icons",
       "syncDesktopName": true,
-      "executableName": "photo-drives"
+      "executableName": "photo-drives-trial"
     },
     "win": {
       "target": [
@@ -46,13 +46,13 @@
       "icon": "assets/icon.png"
     },
     "nsis": {
-      "artifactName": "Photo-Drives-Setup-${version}.${ext}"
+      "artifactName": "Photo-Drives-Trial-Setup-${version}.${ext}"
     },
     "directories": {
       "output": "release"
     }
   },
-  "desktopName": "photo-drives.desktop",
+  "desktopName": "photo-drives-trial.desktop",
   "dependencies": {
     "@types/qrcode": "^1.5.6",
     "qrcode": "^1.5.4"

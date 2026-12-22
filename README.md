@@ -21,6 +21,10 @@ Behind the scenes, each drive gets its own Immich stack in Docker (currently Imm
 
 Network drives are mounted by Docker itself (a CIFS volume), so no administrator password is needed. Their login is kept with the app's other passwords, and Docker also stores it in the volume's settings on this computer. Removing a network drive from the app deletes nothing on it. Listing the shares uses `gio` on Linux and `smbclient`, inside the app's own Linux, on Windows; if that fails, type the share's name.
 
+## The Apple-style trial (branch `apple-design-trial`)
+
+A second app, "Photo Drives Trial", with a new look after [apple-design-skill](https://github.com/dickwu/apple-design-skill). It shows the same drives, profiles and settings as the normal app, because it uses the same data on this computer. Only one of the two may run at a time (`src/main/trial.ts`). Only the look differs: `src/renderer/` and `immich.css`, which restyles Immich's pages when they are shown. Uninstalling the trial leaves the normal app, its settings and the drives alone.
+
 ## Requirements
 
 - Linux (tested on Ubuntu 26.04) or Windows 11
