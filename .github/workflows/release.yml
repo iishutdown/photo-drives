@@ -1,0 +1,54 @@
+# Builds the Linux and Windows apps and publishes them as a GitHub release.
+# Only runs by hand. The version comes from package.json, the text from docs/releases/v<version>.md.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the release (off = only try the build)
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, args: --linux AppImage, tests: dist/test/*.test.js }
+          - { os: windows-latest, args: --win nsis --x64, tests: dist/test/windows.test.js }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: node --test ${{ matrix.tests }}
+      - run: npx electron-builder ${{ matrix.args }} --publish never
+      - name: Name the files and add checksums
+        run: |
+          v=$(node -p "require('./package.json').version")
+          mkdir out
+          if [ "$RUNNER_OS" = Linux ]; then cp release/*.AppImage "out/PhotoDrives-$v-x86_64.AppImage"; else cp release/*Setup*.exe out/; fi
+          cd out
+          for f in *; do sha256sum "$f" > "$f.sha256"; done
+      - uses: actions/upload-artifact@v4
+        with: { name: "release-${{ matrix.os }}", path: out/*, retention-days: 7, compression-level: 0, if-no-files-found: error }
+  publish:
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          v=$(node -p "require('./package.json').version")
+          gh release create "v$v" out/* --target "$GITHUB_SHA" --title "Photo Drives v$v" --notes-file "docs/releases/v$v.md"
