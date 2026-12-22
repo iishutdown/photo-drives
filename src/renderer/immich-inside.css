@@ -1,0 +1,11 @@
+/* Immich's own pages (map, sharing, utilities, the photo editor …) inside the gallery: the app's sidebar and toolbar take the place of Immich's. */
+:root { --navbar-height: 0px !important; --navbar-height-md: 0px !important; }
+:root:not(.dark) { --immich-ui-light: #f2f2f7; --immich-bg: 242 242 247; --pd-panel: #ffffff; }
+#dashboard-navbar, #sidebar { display: none !important; }
+#sidebar { width: 0 !important; }
+header:has(> #dashboard-navbar) + .grid { grid-template-columns: 0 minmax(0, 1fr) !important; height: 100dvh !important; }
+header:has(> #dashboard-navbar) + .grid > main { grid-column: 2; }
+/* the page's title, like the titles of the app's own pages */
+main > .absolute.border-b { border-bottom: 0; padding-inline: 16px 20px; }
+#user-page-header { font-size: 2.125rem; font-weight: 700; letter-spacing: -.022em; line-height: 1.2; }
+main .maplibregl-map { border-radius: 20px; }

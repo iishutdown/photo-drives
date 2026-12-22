@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 const call = async (channel: string, ...args: unknown[]) => {
   const r = await ipcRenderer.invoke(channel, ...args);
@@ -9,6 +9,8 @@ const call = async (channel: string, ...args: unknown[]) => {
 
 contextBridge.exposeInMainWorld('pd', {
   call,
-  on: (channel: 'drives' | 'drive-lost' | 'view:closed' | 'phone-state' | 'engine-progress' | 'quitting' | 'imports' | 'imported' | 'upload-list' | 'viewer-theme', fn: (...a: unknown[]) => void) =>
+  /** where a file dropped on the window is */
+  pathOf: (file: File) => webUtils.getPathForFile(file),
+  on: (channel: 'drives' | 'drive-lost' | 'view:closed' | 'phone-state' | 'engine-progress' | 'quitting' | 'imports' | 'imported' | 'upload-list' | 'viewer-theme' | 'gallery-progress' | 'view:left', fn: (...a: unknown[]) => void) =>
     ipcRenderer.on(channel, (_e, ...a) => fn(...a)),
 });

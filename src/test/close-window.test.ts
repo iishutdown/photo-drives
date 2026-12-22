@@ -29,8 +29,9 @@ app.whenReady().then(async () => {
   await new Promise((r) => setTimeout(r, 300));
   const w = BrowserWindow.getAllWindows()[0];
   if (w.webContents.isLoading()) await new Promise((r) => w.webContents.once('did-finish-load', r));
-  const res = await require('electron').ipcMain._invokeHandlers.get('profiles:open')({}, 'fake', 'u');
-  say('opened ' + JSON.stringify(res) + ' views=' + webContents.getAllWebContents().length);
+  const ask = (name, ...args) => require('electron').ipcMain._invokeHandlers.get(name)({}, ...args);
+  const res = await ask('profiles:open', 'fake', 'u'), page = await ask('view:open', '/map', 224); // one of Immich's own pages too
+  say('opened ' + (res.ok && page.ok) + ' views=' + webContents.getAllWebContents().length);
   w.close();
 });
 `;
@@ -54,7 +55,7 @@ test('closing the window with a profile open quits and stops the drive', { timeo
   if (fs.existsSync(env.TEST_LOG!)) out += fs.readFileSync(env.TEST_LOG!, 'utf8');
   out += `exit code ${code}\n`;
   fs.rmSync(tmp, { recursive: true, force: true });
-  assert.match(out, /TEST:opened \{"ok":true.*views=2/, out);
+  assert.match(out, /TEST:opened true views=2/, out);
   assert.doesNotMatch(out, /TEST:error/, out);
   assert.match(out, /TEST:stopped/, out);
   assert.equal(code, 0, 'the app should exit on its own\n' + out);

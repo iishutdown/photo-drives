@@ -2,21 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: http://127.0.0.1:*; media-src http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <title>Photo Drives</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="gallery/gallery.css">
 </head>
 <body>
-  <!-- top bar shown above Immich while a profile is open -->
-  <header id="viewerbar" class="appbar hidden">
-    <button id="vb-back" class="glass back" title="Profiles" aria-label="Back to profiles"></button>
-    <div id="vb-who"></div>
-    <span id="vb-drive" class="muted"></span>
-    <div class="spacer"></div>
-    <button id="vb-uploads" class="glass hidden"></button>
-    <button id="vb-phone" class="glass phone-btn"></button>
-  </header>
-
   <main id="app"></main>
 
   <div id="modal" class="hidden"><div class="sheet" id="modal-body" role="dialog" aria-modal="true"></div></div>
@@ -28,6 +19,12 @@
   <script src="phone.js"></script>
   <script src="add-drive.js"></script>
   <script src="uploads.js"></script>
+  <script src="gallery/library.js"></script>
+  <script src="gallery/layout.js"></script>
+  <script src="gallery/grid.js"></script>
+  <script src="gallery/viewer.js"></script>
+  <script src="gallery/actions.js"></script>
+  <script src="gallery/gallery.js"></script>
   <script src="app.js"></script>
   <script src="engine.js"></script>
 </body>

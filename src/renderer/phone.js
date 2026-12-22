@@ -7,8 +7,7 @@ const phoneLabel = () => (window.phoneSharingOn ? [h('span', { class: 'live' }),
 function setPhoneButtons(on) {
   window.phoneSharingOn = on;
   const vb = document.getElementById('vb-phone');
-  vb.classList.toggle('on', on);
-  vb.replaceChildren(...phoneLabel());
+  if (vb) { vb.classList.toggle('on', on); vb.replaceChildren(...phoneLabel()); }
   if (state.screen === 'profiles') renderProfiles();
 }
 

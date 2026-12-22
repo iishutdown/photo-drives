@@ -1,4 +1,4 @@
-/* global pd, icon, driveArt, SETTINGS_SCHEMA, addDrive, removeDrive, networkLogin, disconnectDrive, connectPhone, openingProgress, trackOpening, withBusy, profileSkeleton, askBeforeOpening, phoneUploads, importLine, openForUploads, updateUploadsButton */
+/* global pd, icon, driveArt, SETTINGS_SCHEMA, addDrive, removeDrive, networkLogin, disconnectDrive, connectPhone, openingProgress, trackOpening, withBusy, profileSkeleton, askBeforeOpening, phoneUploads, importLine, openForUploads, openGallery, closeGallery */
 'use strict';
 
 // ---------- tiny DOM helper (text is always set as text, never as HTML) ----------
@@ -11,7 +11,7 @@ function h(tag, attrs, ...kids) {
     else if (k === 'style') el.setAttribute('style', v);
     else el.setAttribute(k, v === true ? '' : v);
   }
-  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
+  for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
   return el;
 }
 function svg(markup) { const t = document.createElement('template'); t.innerHTML = markup.trim(); return t.content.firstChild; }
@@ -54,7 +54,7 @@ function modal(build) {
 /** A toolbar button that shows only a symbol; its name is the tooltip. */
 const tool = (name, label, onclick, cls = 'glass round') => h('button', { class: cls, title: label, 'aria-label': label, onclick }, icon(name));
 
-/** The bar on top of a screen you can go back from. It matches the bar above Immich (#viewerbar), so the back button stays at one spot. */
+/** The bar on top of a screen you can go back from. The back button stays at one spot, in the gallery too. */
 function topBar(label, back, ...rest) {
   return h('header', { class: 'appbar' }, h('button', { class: 'glass back', title: label, 'aria-label': `Back to ${label.toLowerCase()}`, onclick: back }, icon('back')), ...rest);
 }
@@ -290,7 +290,7 @@ function askPin(p) {
       const go = h('button', { class: 'primary', onclick: () => ok() }, 'Open');
       const ok = () => (go.disabled ? null : withBusy(go, async () => {
         err.textContent = '';
-        try { await pd.call('profiles:open', state.drive.id, p.id, pin.value); close(); resolve(true); }
+        try { const opened = await pd.call('profiles:open', state.drive.id, p.id, pin.value); close(); resolve(opened); }
         catch (e) { err.textContent = e.code === 'PIN' ? 'Wrong PIN' : e.message; pin.value = ''; pin.focus(); }
       }));
       pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); });
@@ -304,29 +304,20 @@ function askPin(p) {
 async function openProfile(p, tile) {
   const wait = (on) => { if (tile) { tile.classList.toggle('loading', on); tile.parentElement?.classList.toggle('waiting', on); } };
   try {
-    if (p.hasPin) { if (!(await askPin(p))) return; }
-    else { wait(true); await pd.call('profiles:open', state.drive.id, p.id); }
+    let opened;
+    if (p.hasPin) { opened = await askPin(p); if (!opened) return; }
+    else { wait(true); opened = await pd.call('profiles:open', state.drive.id, p.id); }
     state.current = p; state.screen = 'viewer';
-    const who = document.getElementById('vb-who');
-    who.replaceChildren(avatarEl(p, 'mini'), p.name);
-    document.getElementById('vb-drive').textContent = state.drive.name;
-    document.getElementById('viewerbar').classList.remove('hidden');
-    updateUploadsButton();
-    app.replaceChildren();
+    openGallery(p, opened.url);
   } catch (e) { wait(false); toast(e.message, 8000); }
 }
 
+/** Out of a profile, back to all of them. */
 function leaveViewer() {
-  document.getElementById('viewerbar').classList.add('hidden');
-  pd.call('view:close');
+  closeGallery();
+  pd.call('gallery:close');
   if (state.drive) loadProfiles(); else renderHome();
 }
-document.getElementById('vb-back').append(icon('back'));
-document.getElementById('vb-uploads').append(icon('tray'), 'Phone Uploads');
-document.getElementById('vb-phone').append(...phoneLabel());
-document.getElementById('vb-back').onclick = leaveViewer;
-document.getElementById('vb-uploads').onclick = phoneUploads;
-document.getElementById('vb-phone').onclick = () => connectPhone(state.current);
 
 // ---------- settings ----------
 const getPath = (o, p) => p.split('.').reduce((a, k) => (a && typeof a === 'object' ? a[k] : undefined), o);
@@ -413,8 +404,7 @@ pd.on('drives', (cards) => {
 pd.on('drive-lost', (id, network) => {
   if (window.phoneSharingOn) setPhoneButtons(false);
   if (state.drive && state.drive.id === id) {
-    document.getElementById('viewerbar').classList.add('hidden');
-    state.drive = null; toast(network ? 'The network drive stopped answering.' : 'The drive was unplugged.'); renderHome();
+    closeGallery(); state.drive = null; toast(network ? 'The network drive stopped answering.' : 'The drive was unplugged.'); renderHome();
   }
 });
 pd.on('view:closed', leaveViewer);

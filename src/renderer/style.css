@@ -98,9 +98,7 @@ option { background: var(--raised); color: var(--label); }
 .back, .round { width: 36px; min-height: 36px; padding: 0; flex: 0 0 36px; }
 .back .sym { width: 21px; height: 21px; flex-basis: 21px; margin-left: -2px; }
 .appbar > button { min-height: 36px; }
-.title, #vb-who { font-weight: 600; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#vb-who { display: flex; align-items: center; gap: 9px; }
-#viewerbar::before { background: light-dark(#fff, #161618); inset: 0; } /* what Immich has below it */
+.title { font-weight: 600; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live { width: 9px; height: 9px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 28%, transparent); }
 
 /* ---------- pages ---------- */

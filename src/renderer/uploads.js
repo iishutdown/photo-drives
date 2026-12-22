@@ -65,7 +65,7 @@ pd.on('upload-list', (id, list) => { for (const fn of uploadListeners) fn(id, li
 async function updateUploadsButton() {
   const drive = state.drive;
   const list = await pd.call('uploads:list', drive.id).catch(() => null);
-  document.getElementById('vb-uploads').classList.toggle('hidden', !list || !list.folder);
+  document.getElementById('vb-uploads')?.classList.toggle('hidden', !list || !list.folder);
 }
 
 /** What the phone sent and how each one is doing, like the upload list of the Immich app. */

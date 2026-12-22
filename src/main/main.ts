@@ -7,6 +7,7 @@ import { Library } from './library';
 import { engineState, restartWindows, setupEngine, stopEngine } from './engine';
 import { SecretStore } from './secrets';
 import { PhoneShare } from './phone';
+import { Gallery, Wanted } from './gallery';
 import * as QRCode from 'qrcode';
 
 // Two copies would work on the same library: a second start only shows the first one's window.
@@ -26,6 +27,10 @@ let win: BrowserWindow | null = null;
 let view: WebContentsView | null = null;
 let lib: Library;
 let phone: PhoneShare;
+const gallery = new Gallery();
+/** Where Immich's own page sits: under the toolbar, beside the gallery's sidebar. */
+let inset = 0;
+let whole = false; // Immich with its own menus
 
 // ---------------- light and dark ----------------
 let immichTheme = ''; // Immich's own setting while a profile is open
@@ -40,10 +45,16 @@ function applyTheme(theme = immichTheme) {
 }
 
 const immichCss = fs.readFileSync(path.join(__dirname, '../../src/renderer/immich.css'), 'utf8');
+const insideCss = fs.readFileSync(path.join(__dirname, '../../src/renderer/immich-inside.css'), 'utf8');
 /** Gives Immich the same look, and keeps the bar above it as light or dark as Immich itself. Nothing in Immich is changed or saved. */
 async function dressImmich(v: WebContentsView) {
   const page = v.webContents;
   await page.insertCSS(immichCss);
+  if (!whole) {
+    await page.insertCSS(insideCss);
+    // one app, one look: inside the gallery Immich's pages follow the computer too, as the app itself does
+    if (await page.executeJavaScript(`(() => { const k = 'immich-ui-theme', t = localStorage.getItem(k); if (!t || t.includes('system')) return false; localStorage.removeItem(k); return true; })()`)) return page.reload();
+  }
   const url = page.getURL();
   for (let seen = ''; view === v && !page.isDestroyed() && page.getURL().split('/')[2] === url.split('/')[2];) {
     seen = await page.executeJavaScript(`new Promise((done) => {
@@ -58,7 +69,7 @@ async function dressImmich(v: WebContentsView) {
 function layoutView() {
   if (!win || !view) return;
   const [w, h] = win.getContentSize();
-  view.setBounds({ x: 0, y: TOPBAR, width: w, height: h - TOPBAR });
+  view.setBounds({ x: inset, y: TOPBAR, width: Math.max(1, w - inset), height: h - TOPBAR });
 }
 
 function closeView() {
@@ -70,8 +81,13 @@ function closeView() {
   if (v.webContents && !v.webContents.isDestroyed()) v.webContents.close();
 }
 
-async function showImmich(driveId: string, userId: string, url: string, token: string) {
+/** Shows one of Immich's own pages: `left` is the room kept free for the sidebar, -1 for all of Immich with its own menus. */
+async function showImmich(where: string, left: number) {
   closeView();
+  if (!gallery.source) throw new Error('No profile is open.');
+  const { driveId, userId, url, token } = gallery.source;
+  if (!where.startsWith('/') || new URL(url + where).origin !== new URL(url).origin) throw new Error('Not a page of this library.');
+  whole = left < 0; inset = Math.max(0, left);
   const partition = `persist:photodrive-${driveId}-${userId}`;
   const ses = session.fromPartition(partition);
   for (const [name, value, httpOnly] of [['immich_access_token', token, true], ['immich_auth_type', 'password', true], ['immich_is_authenticated', 'true', false]] as const) {
@@ -80,17 +96,20 @@ async function showImmich(driveId: string, userId: string, url: string, token: s
   view = new WebContentsView({ webPreferences: { partition, contextIsolation: true, sandbox: true } });
   const shown = view;
   shown.webContents.on('dom-ready', () => { dressImmich(shown).catch(() => undefined); }); // a page that goes away ends it
-  shown.setVisible(false); // the profile screen keeps its loading animation until Immich has something to show
+  shown.setVisible(false); // the app shows that it is loading until Immich has something to show
   view.webContents.setWindowOpenHandler(({ url: target }) => {
     if (target.startsWith(url)) view?.webContents.loadURL(target); else shell.openExternal(target);
     return { action: 'deny' };
   });
   // signing out inside Immich would show its password page: go back to the profiles instead
+  // the arrow back of a photo opened from the gallery leads to Immich's own timeline: return to the gallery instead
+  if (!whole) view.webContents.on('did-navigate-in-page', (_e, u) => { if (view === shown && new URL(u).pathname === '/photos') win?.webContents.send('view:left'); });
   view.webContents.on('did-navigate-in-page', (_e, u) => { if (/\/auth\/login/.test(u)) win?.webContents.send('view:closed'); });
   view.webContents.on('did-navigate', (_e, u) => { if (/\/auth\/login/.test(u)) win?.webContents.send('view:closed'); });
   win!.contentView.addChildView(view);
   layoutView();
-  try { await shown.webContents.loadURL(url + '/photos'); }
+  try { await shown.webContents.loadURL(url + where); }
+  catch (e: any) { if (view === shown) throw e; } // left again before it was there
   finally { if (view === shown) shown.setVisible(true); }
 }
 
@@ -125,7 +144,7 @@ app.whenReady().then(() => {
   lib = new Library(watcher, new SecretStore(safeStorage));
   lib.on('drives', (cards) => win?.webContents.send('drives', cards));
   phone = new PhoneShare({ login: async (d, u, pin) => (await lib.openProfile(d, u, pin)).token, signedIn: (d) => lib.phoneSignedIn(d) });
-  lib.on('drive-lost', (id, network) => { closeView(); if (phone.driveId === id) phone.stop(); win?.webContents.send('drive-lost', id, network); });
+  lib.on('drive-lost', (id, network) => { closeView(); if (gallery.source?.driveId === id) gallery.source = null; if (phone.driveId === id) phone.stop(); win?.webContents.send('drive-lost', id, network); });
   lib.on('imports', (s) => win?.webContents.send('imports', s));
   lib.on('upload-list', (id, list) => win?.webContents.send('upload-list', id, list));
   lib.on('imported', (text) => win?.webContents.send('imported', text));
@@ -144,9 +163,9 @@ app.whenReady().then(() => {
   handle('engine:restart', () => restartWindows(process.execPath));
   handle('drives:open', async (fsUuid: string, choice?: 'drive' | 'local') => { const k = await lib.openDrive(fsUuid, choice); await autoPhone(k.id); return k; });
   handle('drives:setup', async (fsUuid: string, name: string, profile: string) => { const k = await lib.setupDrive(fsUuid, name, profile); await autoPhone(k.id); return k; });
-  handle('drives:close', async (id: string) => { closeView(); if (phone.driveId === id) await phone.stop(); await lib.closeDrive(id); });
+  handle('drives:close', async (id: string) => { closeView(); gallery.source = null; if (phone.driveId === id) await phone.stop(); await lib.closeDrive(id); });
   handle('drives:hide', async (id: string) => { if (phone.driveId === id) await phone.stop(); await lib.hideDrive(id); });
-  handle('drives:eject', async (fsUuid: string) => { closeView(); await phone.stop(); await lib.ejectDrive(fsUuid); });
+  handle('drives:eject', async (fsUuid: string) => { closeView(); gallery.source = null; await phone.stop(); await lib.ejectDrive(fsUuid); });
 
   handle('net:discover', () => discover());
   handle('net:parse', (address: string) => parseAddress(address));
@@ -199,8 +218,25 @@ app.whenReady().then(() => {
   });
   handle('profiles:open', async (d: string, u: string, pin?: string) => {
     const { url, token } = await lib.openProfile(d, u, pin);
-    await showImmich(d, u, url, token);
+    closeView();
+    gallery.source = { driveId: d, userId: u, url, token };
+    return { url };
   });
+  handle('gallery:close', () => { closeView(); gallery.source = null; });
+  handle('gallery:api', (method: string, where: string, body?: unknown) => gallery.api(method, where, body));
+  const progress = (p: unknown) => win?.webContents.send('gallery-progress', p);
+  handle('gallery:upload', (paths: string[]) => gallery.upload(paths, progress));
+  handle('gallery:pick', async () => {
+    const r = await dialog.showOpenDialog(win!, { title: 'Add photos and videos', buttonLabel: 'Add', properties: ['openFile', 'multiSelections'] });
+    return r.canceled ? [] : r.filePaths;
+  });
+  handle('gallery:save', async (items: Wanted[]) => {
+    const r = await dialog.showOpenDialog(win!, { title: items.length === 1 ? 'Save the original to' : `Save ${items.length} originals to`, buttonLabel: 'Save Here', defaultPath: app.getPath('pictures'), properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return 0;
+    return gallery.save(items, r.filePaths[0], progress);
+  });
+  handle('view:inset', (left: number) => { inset = left; layoutView(); });
+  handle('view:open', (where: string, left: number) => showImmich(where, left));
   handle('view:close', () => closeView());
   handle('view:visible', (v: boolean) => { view?.setVisible(v); });
 
@@ -215,6 +251,7 @@ app.whenReady().then(() => {
   });
   handle('settings:current', () => lib.currentImmichConfig());
 
+  gallery.attach(session.defaultSession);
   createWindow();
 });
 

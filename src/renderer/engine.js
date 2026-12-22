@@ -55,7 +55,7 @@ function askBeforeOpening(d, info) {
 
 pd.on('quitting', () => {
   const m = document.getElementById('modal'), b = document.getElementById('modal-body');
-  document.getElementById('viewerbar').classList.add('hidden');
+  if (gal.open) closeGallery();
   b.onclose = null; m.onclick = null; m.classList.remove('hidden');
   b.replaceChildren(h('h3', {}, 'Saving your library…'),
     h('p', { class: 'muted', style: 'margin:0' }, 'Keep the drive plugged in. This window closes by itself when it is done.'),

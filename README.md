@@ -5,7 +5,8 @@ A desktop app (Linux and Windows) that shows the photos on your external drives 
 - The home screen shows only the drives you added with "Add drive". A drive you already added comes back by itself when you plug it in; any other drive stays out until you add it. The ✕ on a card takes it off the screen without touching the drive.
 - "Add drive" adds a drive plugged into this computer, or a drive on your home network: a USB drive plugged into your router (such as a Freebox) or any Windows/SMB share. The app finds the devices that share files, or you can type an address like `\\192.168.1.254\USB`. The drive then behaves like a plugged-in one.
 - Each drive holds its own Immich library. Pick a drive, then pick a profile (Netflix-style). Names and pictures are editable, and each profile can have an optional PIN.
-- Clicking a profile opens the full Immich interface for that account, with no password to type.
+- Clicking a profile opens its photos in the app's own gallery, with no password to type: a timeline by day, month or year, favorites, videos, albums, people, search, archive and trash. Immich keeps doing the work behind it. Map, sharing, utilities, the locked folder and photo editing are Immich's own pages, shown inside the app. "Classic Immich" in the sidebar opens Immich's full interface.
+- Photos and videos can be dropped on the window, or added with "Add". They are copied, and the originals stay where they are.
 - Global settings (jobs, machine learning, video transcoding, thumbnails) apply to every drive and can be changed with no drive connected.
 - "Connect your phone" shows a QR code that signs your phone into Immich over your Wi-Fi, so it can upload. It also shows a login for the Immich mobile app.
 - "Phone uploads" picks a folder on the drive that something else fills, such as Free's phone app through a Freebox, and the profile its photos belong to. While the drive is open, new photos and videos in it are moved into that profile, and Immich makes the thumbnails, faces and smart search as usual. A list shows each one as it is found, moved or left behind, and why. A drive with such a folder opens by itself when the app starts.
@@ -24,6 +25,12 @@ Network drives are mounted by Docker itself (a CIFS volume), so no administrator
 ## Look
 
 The look follows [apple-design-skill](https://github.com/dickwu/apple-design-skill) and Apple's Human Interface Guidelines. The colours, sizes and controls are in `src/renderer/style.css`, the symbols and the drive drawing in `icons.js`. `immich.css` gives Immich's own pages the same look when they are shown; Immich itself is not changed. Light and dark follow the computer, and above Immich they follow Immich's own setting.
+
+## The gallery
+
+`src/renderer/gallery/` is plain JavaScript in the app's own window. `library.js` talks to Immich and holds the timeline, `layout.js` computes where photos go, `grid.js` draws only what is near the screen (it was tried with 27,000 photos), `viewer.js` shows one photo, `actions.js` is everything that can be done with photos, `gallery.js` has the sidebar and the pages.
+
+Immich's sign-in stays in the main process (`src/main/gallery.ts`). The window asks for data over IPC, and pictures load straight from Immich with the sign-in added on the way. Immich's own pages are shown in a separate view, with `immich.css` for the look and `immich-inside.css` to hide Immich's menus. Both are written for Immich v4.0.0 and need a look after an upgrade.
 
 ## Requirements
 
