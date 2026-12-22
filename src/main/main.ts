@@ -9,8 +9,12 @@ import { SecretStore } from './secrets';
 import { PhoneShare } from './phone';
 import { Gallery, Wanted } from './gallery';
 import * as QRCode from 'qrcode';
+import { STABLE_NAME, refuseIfOtherRuns } from './trial';
 
-// Two copies would work on the same library: a second start only shows the first one's window.
+// This trial is a second app that shows the same drives and settings as the normal one. The app passwords can
+// only be read with the normal app's name and profile folder (keyring entry, encryption key), so it uses those.
+app.setName(STABLE_NAME);
+if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), STABLE_NAME));
 const firstCopy = app.requestSingleInstanceLock();
 if (!firstCopy) app.exit(0);
 app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
@@ -118,7 +122,7 @@ function createWindow() {
     width: 1400, height: 900, minWidth: 900, minHeight: 600, backgroundColor: isDark() ? '#161618' : '#f2f2f7',
     // Windows draws its own window buttons on the app's toolbar; elsewhere the desktop's normal title bar stays
     ...(process.platform === 'win32' ? { titleBarStyle: 'hidden' as const, titleBarOverlay: windowButtons() } : {}),
-    title: 'Photo Drives', icon: path.join(__dirname, '../../assets/icon.png'), autoHideMenuBar: true,
+    title: 'Photo Drives Trial', icon: path.join(__dirname, '../../assets/icon.png'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false },
   });
   win.on('resize', layoutView);
@@ -137,8 +141,10 @@ function handle(channel: string, fn: (...a: any[]) => any) {
   });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!firstCopy) return;
+  try { await refuseIfOtherRuns(); }
+  catch (e: any) { dialog.showErrorBox('Photo Drives Trial', e.message); app.exit(0); return; }
   nativeTheme.on('updated', () => applyTheme());
   const watcher = new DriveWatcher();
   lib = new Library(watcher, new SecretStore(safeStorage));
@@ -161,8 +167,8 @@ app.whenReady().then(() => {
   handle('engine:state', () => engineState());
   handle('engine:setup', () => setupEngine((m) => win?.webContents.send('engine-progress', m)));
   handle('engine:restart', () => restartWindows(process.execPath));
-  handle('drives:open', async (fsUuid: string, choice?: 'drive' | 'local') => { const k = await lib.openDrive(fsUuid, choice); await autoPhone(k.id); return k; });
-  handle('drives:setup', async (fsUuid: string, name: string, profile: string) => { const k = await lib.setupDrive(fsUuid, name, profile); await autoPhone(k.id); return k; });
+  handle('drives:open', async (fsUuid: string, choice?: 'drive' | 'local') => { await refuseIfOtherRuns(); const k = await lib.openDrive(fsUuid, choice); await autoPhone(k.id); return k; });
+  handle('drives:setup', async (fsUuid: string, name: string, profile: string) => { await refuseIfOtherRuns(); const k = await lib.setupDrive(fsUuid, name, profile); await autoPhone(k.id); return k; });
   handle('drives:close', async (id: string) => { closeView(); gallery.source = null; if (phone.driveId === id) await phone.stop(); await lib.closeDrive(id); });
   handle('drives:hide', async (id: string) => { if (phone.driveId === id) await phone.stop(); await lib.hideDrive(id); });
   handle('drives:eject', async (fsUuid: string) => { closeView(); gallery.source = null; await phone.stop(); await lib.ejectDrive(fsUuid); });
