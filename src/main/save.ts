@@ -1,6 +1,7 @@
 // One library, several computers. Immich's database (albums, people, what was uploaded) lives on the
 // computer, so each time a drive is closed a copy is saved on the drive, and the next computer that
 // opens the drive starts from it. This file decides which copy to use; stack.ts does the copying.
+import type { Uploads } from './importer';
 import type { PinRecord } from './store';
 
 /** Folder inside the drive's Immich data. */
@@ -21,6 +22,8 @@ export interface SaveInfo {
   pins: Record<string, PinRecord>;
   /** the library's port, the same on every computer so that phones keep their address; see libraryPort */
   port?: LibraryPort;
+  /** the folder whose photos are moved into a profile, see importer.ts */
+  uploads?: Uploads | null;
 }
 
 /** `since` is when the computer that chose the port first used the drive: the oldest choice counts. */

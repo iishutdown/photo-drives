@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { EventEmitter } from 'node:events';
 import * as crypto from 'node:crypto';
 import { DetectedDrive, DriveWatcher, MARKER, ejectVolume, mountVolume, inspectMount } from './drives';
+import { Uploads, checkFolder, describe } from './importer';
 import { DriveStack, OpenContext, STEP } from './stack';
 import { Choice } from './save';
 import { NetError, NetMount, NetworkDrive, NetworkWatcher, parseAddress, sameShare } from './network';
@@ -28,6 +29,9 @@ export interface DriveCard {
 export interface Profile {
   id: string; name: string; email: string; isAdmin: boolean; avatar: string | null; avatarColor: string; hasPin: boolean;
 }
+
+/** How often the uploads folder is looked at while a drive is open. */
+const IMPORT_EVERY_MS = 10 * 60_000;
 
 export class Library extends EventEmitter {
   cfg: AppConfig = loadConfig();
@@ -153,6 +157,63 @@ export class Library extends EventEmitter {
     if (d.network) this.net.use(d.fsUuid, () => stack.canReadPhotos());
   }
 
+  // ---------------- phone uploads (see importer.ts) ----------------
+  private importing = new Set<string>(); // by drive id
+  /** Shown on the drive and its profiles; only while the drive is open. */
+  importStatus: Record<string, string> = {};
+
+  private setImportStatus(driveId: string, text: string) {
+    if (text && this.isOpen(driveId)) this.importStatus[driveId] = text; else delete this.importStatus[driveId];
+    this.emit('imports', this.importStatus);
+  }
+
+  /** Looks in the uploads folder now, and again while the drive stays open: a phone may still be sending. */
+  private async watchUploads(stack: DriveStack) {
+    while (this.stacks.get(stack.drive.id) === stack) {
+      await this.importNow(stack);
+      await new Promise((r) => setTimeout(r, IMPORT_EVERY_MS).unref());
+    }
+  }
+
+  private async importNow(stack: DriveStack) {
+    const id = stack.drive.id, u = stack.drive.uploads;
+    if (!u || this.importing.has(id) || this.closing.has(id)) return;
+    this.importing.add(id);
+    const open = () => this.stacks.get(id) === stack && !this.closing.has(id);
+    try {
+      const user = (await (await this.adminApi(stack)).listUsers()).find((x) => x.id === u.userId && !x.deletedAt);
+      if (!user) { this.setImportStatus(id, 'Phone uploads: the chosen profile is gone. Choose another one.'); return; }
+      const api = await this.userApi(stack, user);
+      try {
+        if (!open()) return;
+        const r = await stack.importUploads(u.folder, (api as any).token, (done, total) => this.setImportStatus(id, `Moving phone uploads: ${done} of ${total}`));
+        if (r.error) console.error('phone uploads', r.error);
+        const text = describe(r, u.folder);
+        this.setImportStatus(id, text);
+        if (r.moved) this.emit('imported', text);
+      } finally { await api.logout(); }
+    } catch (e: any) {
+      if (!open()) return; // closing the drive stops the import
+      console.error('phone uploads', e);
+      this.setImportStatus(id, /ENOENT[^\n]*scandir/.test(e.stderr || '') ? `Phone uploads: the folder "${u.folder}" is not on the drive.` : 'Phone uploads could not be moved. They are safe in their folder and are tried again later.');
+    } finally { this.importing.delete(id); }
+  }
+
+  async uploadsOptions(driveId: string) {
+    const stack = this.stackFor(driveId);
+    const [folders, users] = await Promise.all([stack.folders(), this.adminApi(stack).then((a) => a.listUsers())]);
+    return { folders, current: stack.drive.uploads || null, profiles: users.filter((u) => !u.deletedAt).map((u) => ({ id: u.id, name: u.name })) };
+  }
+
+  async setUploads(driveId: string, uploads: Uploads | null) {
+    const stack = this.stackFor(driveId);
+    await stack.setUploads(uploads && { folder: checkFolder(uploads.folder, stack.drive.dataSubdir), userId: String(uploads.userId) });
+    saveConfig(this.cfg);
+    this.setImportStatus(driveId, '');
+    this.emit('drives', this.cards());
+    void this.importNow(stack);
+  }
+
   private context(choice?: Choice): OpenContext {
     return { me: this.cfg.computerId, choice, remember: (d) => { this.cfg.drives[d.id] = d; saveConfig(this.cfg); }, usePort: (d, port) => this.usePort(d, port) };
   }
@@ -207,6 +268,7 @@ export class Library extends EventEmitter {
       await this.pushSettings(stack).catch((e) => console.error('settings push failed', e));
       await stack.markOpened();
       this.setStatus(fsUuid, 'open', gpu ? 'GPU acceleration on' : 'Running on CPU');
+      void this.watchUploads(stack);
       return known;
     } catch (e: any) { throw await this.failed(fsUuid, started, e); }
   }
@@ -256,6 +318,7 @@ export class Library extends EventEmitter {
       await this.ensureCredentials(stack);
       await this.pushSettings(stack);
       this.setStatus(fsUuid, 'open');
+      void this.watchUploads(stack);
       return known;
     } catch (e: any) { throw await this.failed(fsUuid, started, e); }
   }
@@ -283,6 +346,7 @@ export class Library extends EventEmitter {
       throw new Error(notice);
     } finally {
       this.stacks.delete(driveId);
+      this.setImportStatus(driveId, '');
       if (d) this.setStatus(d.fsUuid, 'idle');
     }
   }

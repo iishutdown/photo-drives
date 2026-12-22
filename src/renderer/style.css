@@ -190,3 +190,8 @@ button.primary .spinner { border-color: rgba(11,16,32,.25); border-top-color: #0
   .enter, #modal, #modal .sheet, #toast, .empty svg, .err, .steps li.done .dot, .radar::before, .radar::after { animation: none !important; }
   .progress .fill, .drive { transition: none; }
 }
+
+/* phone uploads */
+.import-line { font-size: 13px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+.import-line:empty { display: none; }
+.who .import-line { max-width: 620px; margin: 28px auto 0; }

@@ -1,4 +1,4 @@
-/* global pd, SETTINGS_SCHEMA, addDrive, removeDrive, networkLogin, disconnectDrive, connectPhone, openingProgress, trackOpening, withBusy, profileSkeleton, askBeforeOpening */
+/* global pd, SETTINGS_SCHEMA, addDrive, removeDrive, networkLogin, disconnectDrive, connectPhone, openingProgress, trackOpening, withBusy, profileSkeleton, askBeforeOpening, phoneUploads, importLine, openForUploads */
 'use strict';
 
 // ---------- tiny DOM helper (text is always set as text, never as HTML) ----------
@@ -120,6 +120,7 @@ function driveCard(d, progress) {
       h('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, `${fmtBytes(d.freeBytes)} free`)) : null,
     progress ? progress.el : h('div', { class: 'status ' + d.status }, busy ? h('span', { class: 'spinner' }) : null,
       d.message || (openable ? (d.mounted ? (d.network ? 'Photo drive · on your network' : 'Photo drive') : d.network ? 'Not reachable right now' : 'Photo drive · not mounted') : 'No photo library on this drive')),
+    d.status === 'open' && d.known ? importLine(d.known.id) : null,
     h('div', { class: 'row' },
       openable ? h('button', { class: 'primary', disabled: busy, onclick: click(() => openDrive(d)) }, d.status === 'open' ? 'Show profiles' : 'Open')
         : h('button', { disabled: busy, onclick: click(() => setupDrive(d)) }, 'Set up this drive'),
@@ -226,11 +227,12 @@ function renderProfiles(arriving) {
       h('div', { class: 'muted' }, state.drive.name),
       h('div', { class: 'spacer' }),
       h('button', { class: 'ghost', onclick: renameDrive }, 'Rename drive'),
+      h('button', { onclick: phoneUploads }, '📥 Phone uploads'),
       h('button', { class: 'phone-btn' + (window.phoneSharingOn ? ' on' : ''), onclick: () => connectPhone(null) }, window.phoneSharingOn ? '📱 Phone sharing on' : '📱 Connect your phone'),
       h('button', { onclick: renderSettings }, '⚙  Settings')),
     h('div', { class: 'page' }, h('div', { class: 'who' },
       h('h1', {}, state.editing ? 'Edit profiles' : 'Who\'s looking?'),
-      tiles,
+      tiles, importLine(state.drive.id),
       h('div', { style: 'margin-top:48px' },
         h('button', { onclick: () => { state.editing = !state.editing; renderProfiles(); } }, state.editing ? 'Done' : 'Edit profiles')))));
 }
@@ -390,6 +392,7 @@ pd.on('drives', (cards) => {
   cards.forEach(trackOpening);
   for (const fn of drivesListeners) fn(cards);
   if (state.screen === 'home') updateHome();
+  openForUploads(cards);
 });
 pd.on('drive-lost', (id, network) => {
   if (window.phoneSharingOn) setPhoneButtons(false);
@@ -400,4 +403,4 @@ pd.on('drive-lost', (id, network) => {
 });
 pd.on('view:closed', leaveViewer);
 
-pd.call('drives:list').then((c) => { state.drives = c; if (state.screen === 'home') updateHome(); });
+pd.call('drives:list').then((c) => { state.drives = c; if (state.screen === 'home') updateHome(); openForUploads(c); });

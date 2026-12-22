@@ -7,6 +7,7 @@ import * as os from 'node:os';
 import { RunOpts, compose, docker, dockerPipe, gpuAvailable } from './docker';
 import { engineDriveDir, enginePath, engineSh, mountLetter, onWindows, unmountLetter } from './engine';
 import { ImmichApi } from './immich';
+import { ImportResult, QUIET_MS, Uploads, importProgram, parseUploads } from './importer';
 import { NetMount } from './network';
 import { Choice, SAVE_DIR, SAVE_FILE, SAVE_INFO, SaveInfo, decideSource, libraryPort, parseInfo } from './save';
 import { KnownDrive, PinRecord, driveDir, randomSecret } from './store';
@@ -221,6 +222,7 @@ export class DriveStack {
     this.baseId = source === 'save' || (this.drive.sync?.clean && this.drive.sync.saveId === info?.saveId) ? info?.saveId || '' : '';
     this.lastInfo = info;
     this.drive.sync = { saveId: source === 'save' ? info!.saveId : this.drive.sync?.saveId || '', clean: false };
+    this.drive.uploads = parseUploads(info?.uploads, this.drive.dataSubdir);
     ctx.remember(this.drive);
 
     // Immich exits at once if the database doesn't answer yet, which a brand-new one doesn't for a second or two
@@ -284,6 +286,46 @@ export class DriveStack {
     this.lastInfo = info;
   }
 
+  // ---------------- the phone uploads folder (see importer.ts) ----------------
+  async setUploads(uploads: Uploads | null) {
+    await this.writeInfo({ ...this.lastInfo!, uploads });
+    this.drive.uploads = uploads;
+  }
+
+  private get importer() { return `${this.project}-import`; }
+  /** Docker arguments that give a helper container the whole drive, at /drive. */
+  private get driveMount() {
+    return this.net ? ['-v', `${this.net.rootVolume}:/drive`]
+      : ['--mount', `type=bind,"source=${forDocker(this.mountpoint).replace(/"/g, '""')}",target=/drive`];
+  }
+  private get helperUser() { return process.getuid ? ['--user', `${process.getuid()}:${process.getgid!()}`] : []; }
+
+  /** Folders of the drive, two levels deep, without hidden ones and the library itself. */
+  async folders(): Promise<string[]> {
+    const out = await docker(['run', '--rm', '--network', 'none', ...this.helperUser, ...this.driveMount, '--entrypoint', 'sh', this.image, '-c',
+      `cd /drive; find . -mindepth 1 -maxdepth 2 \\( -name '.*' -o -path "./$1" \\) -prune -o -type d -print 2>/dev/null | head -500`, 'sh', this.drive.dataSubdir], { timeoutMs: 60_000 });
+    return out.split('\n').filter(Boolean).map((f) => f.slice(2)).sort((a, b) => a.localeCompare(b));
+  }
+
+  /** Moves what is in the uploads folder into Immich. `token` is the profile's sign-in. */
+  async importUploads(folder: string, token: string, onProgress: (done: number, total: number) => void): Promise<ImportResult> {
+    await this.stopImport(); // one that an earlier crash left behind
+    if (this.closed) throw new Error('the drive is being closed');
+    let result: ImportResult | null = null;
+    await docker(['run', '--rm', '-i', '--name', this.importer, '-e', `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`, '--network', `${this.project}_default`, ...this.helperUser, ...this.driveMount,
+      '--entrypoint', 'node', this.image, '--input-type=commonjs', '-'], {
+      input: importProgram({ url: 'http://immich-server:2283', token, folder: `/drive/${folder}`, data: path.posix.join('/drive', this.drive.dataSubdir), quietMs: QUIET_MS }),
+      onLine: (l) => {
+        const line = JSON.parse(l);
+        if (line.type === 'progress') onProgress(line.done, line.total); else result = line;
+      },
+    });
+    if (!result) throw new Error('the import stopped before it was done');
+    return result;
+  }
+  private closed = false;
+  async stopImport() { await docker(['rm', '-f', this.importer], { timeoutMs: 30_000 }).catch(() => undefined); }
+
   /** From here on, changes count as the user's. Called when the drive is ready to use. */
   async markOpened() { this.baseline = (await this.psql(FINGERPRINT)).trim(); }
 
@@ -291,6 +333,8 @@ export class DriveStack {
   async close(ctx: OpenContext, pins: Record<string, PinRecord>, onStatus: (m: string) => void = () => undefined) {
     this.stopWatchdog();
     try {
+      this.closed = true;
+      await this.stopImport();
       await this.c(['stop', '-t', '30', 'immich-server', 'immich-machine-learning'], 120_000);
       const now = (await this.psql(FINGERPRINT)).trim();
       let info = this.lastInfo!;
@@ -365,7 +409,7 @@ export class DriveStack {
   }
   stopWatchdog() { if (this.watchdog) clearInterval(this.watchdog); this.watchdog = null; }
 
-  async stop() { this.stopWatchdog(); await this.c(['stop', '-t', '30'], 120_000); }
+  async stop() { this.stopWatchdog(); this.closed = true; await this.stopImport(); await this.c(['stop', '-t', '30'], 120_000); }
   async down() { await this.c(['down', '-t', '30'], 120_000); }
   async isRunning() { return (await this.c(['ps', '-q', 'immich-server']).catch(() => '')).trim().length > 0; }
 

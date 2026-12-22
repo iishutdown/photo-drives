@@ -9,6 +9,6 @@ const call = async (channel: string, ...args: unknown[]) => {
 
 contextBridge.exposeInMainWorld('pd', {
   call,
-  on: (channel: 'drives' | 'drive-lost' | 'view:closed' | 'phone-state' | 'engine-progress' | 'quitting', fn: (...a: unknown[]) => void) =>
+  on: (channel: 'drives' | 'drive-lost' | 'view:closed' | 'phone-state' | 'engine-progress' | 'quitting' | 'imports' | 'imported', fn: (...a: unknown[]) => void) =>
     ipcRenderer.on(channel, (_e, ...a) => fn(...a)),
 });

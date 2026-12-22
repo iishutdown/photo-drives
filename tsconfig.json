@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "sourceMap": true
   },
-  "include": ["src/main/**/*.ts", "src/test/**/*.ts"]
+  "include": ["src/importer/**/*.ts", "src/main/**/*.ts", "src/test/**/*.ts"]
 }

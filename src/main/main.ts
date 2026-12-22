@@ -86,6 +86,8 @@ app.whenReady().then(() => {
   lib.on('drives', (cards) => win?.webContents.send('drives', cards));
   phone = new PhoneShare({ login: async (d, u, pin) => (await lib.openProfile(d, u, pin)).token, signedIn: (d) => lib.phoneSignedIn(d) });
   lib.on('drive-lost', (id, network) => { closeView(); if (phone.driveId === id) phone.stop(); win?.webContents.send('drive-lost', id, network); });
+  lib.on('imports', (s) => win?.webContents.send('imports', s));
+  lib.on('imported', (text) => win?.webContents.send('imported', text));
   lib.on('notice', (m) => { if (quitting) problems.push(m); });
   watcher.start();
   lib.net.start();
@@ -134,6 +136,10 @@ app.whenReady().then(() => {
   });
   handle('phone:status', () => ({ active: phone.active, driveId: phone.driveId, host: phone.host, port: phone.port }));
   handle('drives:rename', (id: string, name: string) => lib.renameDrive(id, name));
+
+  handle('uploads:status', () => lib.importStatus);
+  handle('uploads:options', (driveId: string) => lib.uploadsOptions(driveId));
+  handle('uploads:set', (driveId: string, uploads: any) => lib.setUploads(driveId, uploads));
 
   handle('profiles:list', (driveId: string) => lib.profiles(driveId));
   handle('profiles:rename', (d: string, u: string, name: string) => lib.renameProfile(d, u, name));

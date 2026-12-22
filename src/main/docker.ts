@@ -33,6 +33,8 @@ export interface RunOpts {
   input?: string; timeoutMs?: number; cwd?: string;
   /** answers for a command that asks questions: each is sent once, when its question shows up in the output */
   answers?: { when: RegExp; send: string }[];
+  /** gets each line of the output as soon as it is there */
+  onLine?: (line: string) => void;
 }
 
 /** docker <args>, returns stdout. */
@@ -44,8 +46,10 @@ export async function docker(args: string[], opts: RunOpts = {}): Promise<string
     let out = '', err = '', timedOut = false;
     const pending = [...(opts.answers || [])];
     const t = opts.timeoutMs ? setTimeout(() => { timedOut = true; p.kill('SIGTERM'); }, opts.timeoutMs) : null;
+    let seen = 0;
     p.stdout.on('data', (d) => {
       out += d;
+      if (opts.onLine) for (let i; (i = out.indexOf('\n', seen)) >= 0; seen = i + 1) opts.onLine(out.slice(seen, i));
       for (const a of pending.filter((x) => x.when.test(out))) {
         pending.splice(pending.indexOf(a), 1);
         p.stdin.write(a.send);

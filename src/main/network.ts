@@ -164,6 +164,9 @@ export class NetMount {
   /** The Docker volume to use as Immich's /data. */
   dataVolume(dataSubdir: string) { return ensureVolume(this.a, this.password, this.ip, dataSubdir); }
 
+  /** The Docker volume of the whole shared drive. */
+  get rootVolume() { return this.root; }
+
   /** Reads / writes a small text file; `rel` is relative to the share. */
   async readText(rel: string): Promise<string | null> {
     return (await inShare(this.root, this.a, 'if [ -e "/d/$1" ]; then cat "/d/$1"; fi', [rel])) || null;

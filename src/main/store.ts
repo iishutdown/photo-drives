@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import type { NetworkDrive } from './network';
 import type { SyncState } from './save';
+import type { Uploads } from './importer';
 
 export function dataRoot(): string {
   if (process.env.PHOTO_DRIVES_HOME) return process.env.PHOTO_DRIVES_HOME;
@@ -27,6 +28,8 @@ export interface KnownDrive {
   hidden?: boolean;
   /** which save on the drive this computer's database matches, see save.ts */
   sync?: SyncState;
+  /** what the drive said about its phone uploads folder the last time it was open, see importer.ts */
+  uploads?: Uploads | null;
 }
 
 export interface PinRecord { salt: string; hash: string }

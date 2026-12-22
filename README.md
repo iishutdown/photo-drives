@@ -8,11 +8,14 @@ A desktop app (Linux and Windows) that shows the photos on your external drives 
 - Clicking a profile opens the full Immich interface for that account, with no password to type.
 - Global settings (jobs, machine learning, video transcoding, thumbnails) apply to every drive and can be changed with no drive connected.
 - "Connect your phone" shows a QR code that signs your phone into Immich over your Wi-Fi, so it can upload. It also shows a login for the Immich mobile app.
+- "Phone uploads" picks a folder on the drive that something else fills, such as Free's phone app through a Freebox, and the profile its photos belong to. While the drive is open, new photos and videos in it are moved into that profile, and Immich makes the thumbnails, faces and smart search as usual. A drive with such a folder opens by itself when the app starts.
 - Uses the NVIDIA GPU for AI (CUDA) and video encoding (NVENC) when available.
 
 Behind the scenes, each drive gets its own Immich stack in Docker (currently Immich v4.0.0). The photos stay on the drive. The database lives on the computer (Linux: `~/.local/share/photo-drives/`; Windows: inside the app's own WSL distribution).
 
 **Using a drive on several computers.** When a drive is closed or ejected, or the app quits, the app saves the database on the drive (`immich-data/photo-drives/library.sql.gz`), with the PINs. The next computer that opens the drive starts from that copy. If the drive was not closed properly elsewhere, or both computers have changes, the app asks before it opens. Every computer needs version 1.1 or newer.
+
+**Phone uploads.** The import (`src/importer/run.ts`) runs in a container next to the drive's Immich. A file is only taken when it stopped changing and is not cut off. It is deleted from the folder only after its copy in the library was read back from the drive and has the same SHA-1. A file that is unfinished, in Immich's trash, or whose library copy is damaged stays in the folder. The folder is looked at when the drive opens and every 10 minutes after that. The choice is saved on the drive, so it counts on every computer.
 
 **Windows.** The app installs a small private WSL distribution called `PhotoDrives` with Docker in it, on first start. Docker Desktop is not needed. `src/main/engine.ts` explains how it works.
 
