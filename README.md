@@ -12,6 +12,8 @@ A desktop app (Linux and Windows) that shows the photos on your external drives 
 | ![Years](docs/years.jpg) | ![An album](docs/album.jpg) |
 | ![One profile for each person](docs/profiles.jpg) | ![Connecting a phone with a QR code](docs/phone.jpg) |
 
+![Adding a folder with Add Photos](docs/add-photos.jpg)
+
 The video and pictures use made-up names and free sample photos.
 
 ## What it does
@@ -20,7 +22,7 @@ The video and pictures use made-up names and free sample photos.
 - "Add drive" adds a drive plugged into this computer, or a drive on your home network: a USB drive plugged into your router (such as a Freebox) or any Windows/SMB share. The app finds the devices that share files, or you can type an address like `\\192.168.1.254\USB`. The drive then behaves like a plugged-in one.
 - Each drive holds its own Immich library. Pick a drive, then pick a profile (Netflix-style). Names and pictures are editable, and each profile can have an optional PIN.
 - Clicking a profile opens its photos in the app's own gallery, with no password to type: a timeline by day, month or year, favorites, videos, albums, people, search, archive and trash. Immich keeps doing the work behind it. Map, sharing, utilities, the locked folder and photo editing are Immich's own pages, shown inside the app. "Classic Immich" in the sidebar opens Immich's full interface.
-- Photos and videos can be dropped on the window, or added with "Add". They are copied, and the originals stay where they are.
+- Photos and videos can be dropped on the window, or added with "Add Photos". They are copied, and the originals stay where they are unless you ask for them to be removed.
 - Global settings (jobs, machine learning, video transcoding, thumbnails) apply to every drive and can be changed with no drive connected.
 - "Connect your phone" shows a QR code that signs your phone into Immich over your Wi-Fi, so it can upload. It also shows a login for the Immich mobile app.
 - "Add Photos" asks one question at a time: where the photos are (this computer, storage on your network, or storage on the internet), which folders or single photos and videos, and then shows what it found before anything is added. A folder is searched to the bottom, and what is already in the library is skipped. Network storage is anything that shares files the Windows way (a NAS, a router, another computer). Internet storage is Nextcloud or any WebDAV server, SFTP, or S3.
