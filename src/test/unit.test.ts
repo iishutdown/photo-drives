@@ -141,8 +141,8 @@ test('share list and home addresses', async () => {
   const { parseGioShares, homeAddresses } = await import('../main/network');
   assert.deepEqual(parseGioShares('smb://1.2.3.4/._usb%20disk\nsmb://1.2.3.4/._IPC$\nsmb://1.2.3.4/._guest\n'), ['guest', 'usb disk']);
   const i = (address: string, internal = false) => [{ address, family: 'IPv4', internal } as any];
-  const all = homeAddresses({ lo: i('127.0.0.1', true), wlp4s0: i('192.168.1.149'), docker0: i('172.17.0.1'), eth1: i('8.8.8.8') });
-  assert.equal(all.length, 253); assert.ok(all.includes('192.168.1.254')); assert.ok(!all.includes('192.168.1.149'));
+  const all = homeAddresses({ lo: i('127.0.0.1', true), wlp4s0: i('192.168.1.50'), docker0: i('172.17.0.1'), eth1: i('8.8.8.8') });
+  assert.equal(all.length, 253); assert.ok(all.includes('192.168.1.254')); assert.ok(!all.includes('192.168.1.50'));
 });
 
 test('network drive in use survives one missed check, not two', async () => {
