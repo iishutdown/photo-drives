@@ -253,11 +253,13 @@ function lastLook(b, close, place, picked, back) {
     if (s.libraries) notes.push(`${s.libraries === 1 ? 'A folder that belongs' : `${s.libraries} folders that belong`} to a photo library ${s.libraries === 1 ? 'is' : 'are'} left out.`);
     b.querySelector('h3').textContent = total ? `Ready to add ${name || plural(total, 'item')}` : 'Nothing to add';
     const keep = option(picked.length === 1 ? 'Keep adding new photos from this folder' : 'Keep adding new photos from these folders', 'Anything that lands there later is added by itself, while this app is open.');
-    const remove = option('Remove them from there afterwards', 'Each original is only removed once its copy has been checked.');
+    const remove = option('Delete the originals after copying', 'Moves the photos instead of copying them. Each original is deleted for good, but only once its copy in your library has been checked.');
     const pics = h('div', { class: 'samples' });
     Promise.all(s.samples.map((p) => pd.call('add:thumb', place.id, p.path, p.size).catch(() => null))).then((list) => pics.append(...list.filter(Boolean).map((t) => h('div', {}, h('img', { src: t.src, alt: '', style: t.turn ? `transform: rotate(${t.turn}deg) scale(1.4)` : null })))));
     rest.replaceChildren(s.samples.length ? pics : '', h('div', { class: 'sub' }, notes.join(' ') || 'There are no photos or videos in there.'), folders && !s.libraries ? keep.el : '', total ? remove.el : '');
-    go.textContent = total ? `Add ${plural(total, 'Item')}` : 'Add'; go.disabled = !total;
+    const label = () => { go.textContent = total ? `${remove.on() ? 'Move' : 'Add'} ${plural(total, 'Item')}` : 'Add'; };
+    label(); go.disabled = !total;
+    remove.el.querySelector('.switch').addEventListener('click', label);
     if (!total && folders && !s.libraries) { go.textContent = 'Keep an Eye on It'; keep.el.querySelector('.switch').addEventListener('click', () => { go.disabled = !keep.on(); }); }
     go.onclick = () => withBusy(go, async () => {
       err.textContent = '';
@@ -314,7 +316,7 @@ function automaticFolders(b, close) {
           if (on) { await pd.call('uploads:set', drive, off); turnedOff.delete(drive); return; }
           const { current } = await pd.call('uploads:options', drive); await pd.call('uploads:set', drive, null); turnedOff.set(drive, current);
         })) : '',
-      ...automatic.map((w) => row('folder', w.place === 'computer' ? 'blue' : w.place.startsWith('smb:') ? 'green' : 'violet', w.name, `${w.where}${w.remove ? ', removed there afterwards' : ''}`,
+      ...automatic.map((w) => row('folder', w.place === 'computer' ? 'blue' : w.place.startsWith('smb:') ? 'green' : 'violet', w.name, `${w.where}${w.remove ? ', originals deleted after copying' : ''}`,
         w.last?.note || (w.last?.at && w.last.added ? `${w.last.added.toLocaleString('en')} added ${ago(w.last.at)}` : ''), w.last?.ok === false, () => watchedList(b, close, w), flip(w.on, w.name, (on) => pd.call('auto:set', w.id, on)))));
     if (!list.childNodes.length || (!phone && !off && !automatic.length)) list.replaceChildren(h('div', { class: 'muted' }, 'No folders yet. Choose one, and switch on “Keep adding new photos from this folder” before you add it.'));
   };

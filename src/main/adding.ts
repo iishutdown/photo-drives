@@ -126,8 +126,8 @@ export function summary(r: AddResult, stopped = false): string {
     r.known.length ? `${n(r.known.length, 'was', 'were')} already here.` : '',
     r.trashed ? `${n(r.trashed, 'is', 'are')} in your trash and ${r.trashed === 1 ? 'was' : 'were'} left out.` : '',
     r.unfinished ? `${n(r.unfinished, 'is', 'are')} still being written.` : '',
-    r.removed ? `${n(r.removed, 'original was', 'originals were')} removed from the folder.` : '',
-    r.notRemoved ? `${n(r.notRemoved, 'original', 'originals')} stayed in the folder.` : '',
+    r.removed ? `${n(r.removed, 'original', 'originals')} deleted after copying.` : '',
+    r.notRemoved ? `${n(r.notRemoved, 'original', 'originals')} kept, because the copy could not be checked.` : '',
     f.length ? `${f.length} could not be added: ${f.slice(0, 3).map((x) => `${x.name} (${x.why})`).join(', ')}${f.length > 3 ? '…' : ''}` : '',
   ].filter(Boolean).join(' ') || 'No photos or videos found there.';
 }

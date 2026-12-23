@@ -261,7 +261,7 @@ export class Adder extends EventEmitter {
       finally { this.save(driveId, w.id, m); await target.done().catch(() => undefined); }
       if (r.failed.length || r.notRemoved) for (const f of fresh) if (!noted.has(f)) this.tries.set(w.id + keyOf(f), (this.tries.get(w.id + keyOf(f)) || 0) + 1);
       const left = r.failed.length + r.notRemoved;
-      say(left ? `${left} could not be ${r.failed.length ? 'added' : 'removed from the folder'}.` : r.unfinished ? `${r.unfinished} still being written, added later.` : '', !left, r.added.length);
+      say(left ? `${left} could not be ${r.failed.length ? 'added' : 'deleted after copying'}.` : r.unfinished ? `${r.unfinished} still being written, added later.` : '', !left, r.added.length);
       if (r.added.length) this.emit('added', { text: `${r.added.length} new from "${w.name}" added.`, driveId, userId: w.userId, count: r.added.length, album: null, problems: false, quiet: true });
     } catch (e: any) { if (!signal.aborted) { console.error('automatic folder', e.message); say(e instanceof NetError || w.place !== HERE ? e.message : 'The folder can\'t be opened right now.', false); } }
   }
