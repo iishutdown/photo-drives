@@ -6,6 +6,8 @@ import * as crypto from 'node:crypto';
 import type { NetworkDrive } from './network';
 import type { SyncState } from './save';
 import type { Uploads } from './importer';
+import type { Watched } from './adder';
+import type { Place } from './storage';
 
 export function dataRoot(): string {
   if (process.env.PHOTO_DRIVES_HOME) return process.env.PHOTO_DRIVES_HOME;
@@ -30,6 +32,8 @@ export interface KnownDrive {
   sync?: SyncState;
   /** what the drive said about its phone uploads folder the last time it was open, see importer.ts */
   uploads?: Uploads | null;
+  /** folders whose new photos are added by themselves, on this computer, see adder.ts */
+  watched?: Watched[];
 }
 
 export interface PinRecord { salt: string; hash: string }
@@ -46,6 +50,8 @@ export interface AppConfig {
   pins: Record<string, PinRecord>;
   /** shared drives added by the user, by id ("net:…"); their passwords are in the secret store */
   network: Record<string, NetworkDrive>;
+  /** storage on the network and the internet that photos were added from; passwords are in the secret store */
+  places: Record<string, Place>;
   /** tells this computer from others that use the same drives */
   computerId: string;
 }
@@ -59,6 +65,7 @@ const defaults = (): AppConfig => ({
   stack: { gpu: true },
   pins: {},
   network: {},
+  places: {},
   computerId: crypto.randomUUID(),
 });
 

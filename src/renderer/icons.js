@@ -42,6 +42,10 @@ const SYMBOLS = {
   sliders: '<path d="M5 8.500h7M16.500 8.500H19M5 15.500h2.500M12 15.500h7"/><circle cx="14.200" cy="8.500" r="2.200"/><circle cx="9.800" cy="15.500" r="2.200"/>',
   minus: '<path d="M6 12h12"/>',
   upload: '<path d="M12 15V5M8.500 8.200 12 4.700l3.500 3.500M4.500 14v3.500a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V14"/>',
+  computer: '<rect x="4.500" y="5" width="15" height="10.500" rx="2"/><path d="M2.800 19h18.400"/>',
+  globe: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16"/>',
+  network: '<rect x="4" y="13" width="16" height="6" rx="2"/><path d="M7.500 16h.01M8 9.500a5.700 5.700 0 0 1 8 0M5.500 7a9.200 9.200 0 0 1 13 0"/>',
+  folder: '<path d="M4 8a2 2 0 0 1 2-2h3.500l2 2H18a2 2 0 0 1 2 2v6.500a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>',
   sidebar: '<rect x="4" y="5.500" width="16" height="13" rx="3"/><path d="M9.700 5.500v13"/>',
 };
 const icon = (name) => svg(`<svg class="sym" ${LINE}>${SYMBOLS[name]}</svg>`);

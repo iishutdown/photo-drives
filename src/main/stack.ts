@@ -7,7 +7,8 @@ import * as os from 'node:os';
 import { RunOpts, compose, docker, dockerPipe, gpuAvailable } from './docker';
 import { engineDriveDir, enginePath, engineSh, mountLetter, onWindows, unmountLetter } from './engine';
 import { ImmichApi } from './immich';
-import { ImportResult, QUIET_MS, Uploads, importProgram, parseUploads } from './importer';
+import type { Copy } from './adding';
+import { ImportResult, QUIET_MS, Uploads, importProgram, parseUploads, program } from './importer';
 import type { Line } from '../importer/run';
 import { NetMount } from './network';
 import { Choice, SAVE_DIR, SAVE_FILE, SAVE_INFO, SaveInfo, decideSource, libraryPort, parseInfo } from './save';
@@ -324,6 +325,13 @@ export class DriveStack {
     });
     if (!result) throw new Error('the import stopped before it was done');
     return result;
+  }
+  /** Reads these files of the library back from the drive: which ones are what they have to be? */
+  async checkCopies(copies: Copy[]): Promise<boolean[]> {
+    const good: boolean[] = [];
+    await docker(['run', '--rm', '-i', '--network', 'none', ...this.helperUser, ...this.dataMount(true), '--entrypoint', 'node', this.image, '--input-type=commonjs', '-'],
+      { input: program('check', { data: '/data', copies }), timeoutMs: 1_800_000, onLine: (l) => good.push(JSON.parse(l) === true) });
+    return copies.map((_, i) => good[i] === true);
   }
   private closed = false;
   async stopImport() { await docker(['rm', '-f', this.importer], { timeoutMs: 30_000 }).catch(() => undefined); }

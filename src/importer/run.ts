@@ -166,6 +166,14 @@ async function sha1OnDrive(file: string): Promise<string> {
   return (await ended) === 0 ? direct : sha1(fs.createReadStream(file));
 }
 
+/** For photos added by the app itself: is each copy in the library, read back from the drive, what it has to be? */
+export async function check(job: { data: string; copies: { file: string; sum: string }[] }, say: (good: boolean) => void): Promise<void> {
+  for (const c of job.copies) {
+    const p = path.posix.normalize(c.file);
+    say(p.startsWith('/data/') && await sha1OnDrive(path.join(job.data, p.slice('/data/'.length))).then((s) => s === c.sum, () => false));
+  }
+}
+
 // ---------------- the job ----------------
 export async function run(job: Job, say: (l: Line) => void): Promise<void> {
   const end = { type: 'end' as const, moved: 0, duplicates: 0, other: 0, kept: { unfinished: 0, trashed: 0, different: 0, failed: 0 } };

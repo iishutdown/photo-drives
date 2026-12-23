@@ -8,6 +8,9 @@ import { engineState, restartWindows, setupEngine, stopEngine } from './engine';
 import { SecretStore } from './secrets';
 import { PhoneShare } from './phone';
 import { Gallery, Wanted } from './gallery';
+import { Adder } from './adder';
+import { computerPlaces } from './sources';
+import { Storage } from './storage';
 import * as QRCode from 'qrcode';
 
 // Two copies would work on the same library: a second start only shows the first one's window.
@@ -27,6 +30,7 @@ let win: BrowserWindow | null = null;
 let view: WebContentsView | null = null;
 let lib: Library;
 let phone: PhoneShare;
+let storage: Storage;
 const gallery = new Gallery();
 /** Where Immich's own page sits: under the toolbar, beside the gallery's sidebar. */
 let inset = 0;
@@ -141,7 +145,11 @@ app.whenReady().then(() => {
   if (!firstCopy) return;
   nativeTheme.on('updated', () => applyTheme());
   const watcher = new DriveWatcher();
-  lib = new Library(watcher, new SecretStore(safeStorage));
+  const secrets = new SecretStore(safeStorage);
+  lib = new Library(watcher, secrets);
+  storage = new Storage((m) => win?.webContents.send('helper', m));
+  const adder = new Adder(lib, gallery, secrets, storage, () => computerPlaces((n) => app.getPath(n)));
+  for (const [event, channel] of [['state', 'adding'], ['scan', 'adding-scan'], ['added', 'added'], ['auto', 'automatic']]) adder.on(event, (v) => win?.webContents.send(channel, v));
   lib.on('drives', (cards) => win?.webContents.send('drives', cards));
   phone = new PhoneShare({ login: async (d, u, pin) => (await lib.openProfile(d, u, pin)).token, signedIn: (d) => lib.phoneSignedIn(d) });
   lib.on('drive-lost', (id, network) => { closeView(); if (gallery.source?.driveId === id) gallery.source = null; if (phone.driveId === id) phone.stop(); win?.webContents.send('drive-lost', id, network); });
@@ -225,11 +233,22 @@ app.whenReady().then(() => {
   handle('gallery:close', () => { closeView(); gallery.source = null; });
   handle('gallery:api', (method: string, where: string, body?: unknown) => gallery.api(method, where, body));
   const progress = (p: unknown) => win?.webContents.send('gallery-progress', p);
-  handle('gallery:upload', (paths: string[]) => gallery.upload(paths, progress));
-  handle('gallery:pick', async () => {
-    const r = await dialog.showOpenDialog(win!, { title: 'Add photos and videos', buttonLabel: 'Add', properties: ['openFile', 'multiSelections'] });
-    return r.canceled ? [] : r.filePaths;
-  });
+
+  handle('add:now', () => ({ state: adder.state, saved: adder.saved(), automatic: adder.automatic() }));
+  handle('add:connect', (kind: any, fields: any) => adder.connect(kind, fields));
+  handle('add:forget', (id: string) => adder.forget(id));
+  handle('add:list', (place: string, dir: string) => adder.list(place, dir));
+  handle('add:thumb', (place: string, file: string, size: number) => adder.thumb(place, file, size));
+  handle('add:scan', (place: string, picked: any) => adder.scan(place, picked));
+  handle('add:stopScan', () => adder.stopScan());
+  handle('add:start', (id: string, options: any) => adder.start(id, options));
+  handle('add:drop', (paths: string[], album: string | null) => adder.drop(paths, album));
+  handle('add:stop', () => adder.stop());
+  handle('auto:recent', (id: string) => adder.recent(id));
+  handle('auto:set', (id: string, on: boolean) => adder.set(id, on));
+  handle('auto:remove', (id: string) => adder.unwatch(id));
+  handle('auto:look', () => adder.look());
+
   handle('gallery:save', async (items: Wanted[]) => {
     const r = await dialog.showOpenDialog(win!, { title: items.length === 1 ? 'Save the original to' : `Save ${items.length} originals to`, buttonLabel: 'Save Here', defaultPath: app.getPath('pictures'), properties: ['openDirectory', 'createDirectory'] });
     if (r.canceled || !r.filePaths[0]) return 0;
@@ -262,7 +281,7 @@ app.on('before-quit', (e) => {
   e.preventDefault(); quitting = true;
   closeView();
   if (lib?.anyOpen) win?.webContents.send('quitting');
-  Promise.resolve(phone?.stop()).then(() => lib?.closeAll()).then(stopEngine)
+  Promise.resolve(phone?.stop()).then(() => lib?.closeAll()).then(() => storage?.stop()).then(stopEngine)
     .catch((err) => console.error('quit', err))
     .finally(() => { if (problems.length) dialog.showErrorBox('Photo Drives', problems.join('\n\n')); app.exit(0); });
 });

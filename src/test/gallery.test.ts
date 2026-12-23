@@ -1,9 +1,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import * as fs from 'node:fs';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { Gallery, freeName, isMedia } from '../main/gallery';
 
@@ -42,25 +40,21 @@ test('a saved photo never replaces a file that is there', () => {
   assert.equal(freeName('/x', '../../b:c?.jpg', () => false), path.join('/x', 'b_c_.jpg'));
 });
 
-test('adding a folder takes its photos and videos only; the window cannot leave the library', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pd-gallery-'));
-  const got: { url?: string; auth?: string; sha?: unknown }[] = [];
+test('the window cannot leave the library', async () => {
+  const got: { url?: string; auth?: string }[] = [];
   const srv = http.createServer((q, r) => {
-    got.push({ url: q.url, auth: q.headers.authorization, sha: q.headers['x-immich-checksum'] });
+    got.push({ url: q.url, auth: q.headers.authorization });
     q.resume().on('end', () => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ id: String(got.length), status: got.length === 1 ? 'created' : 'duplicate' })); });
   });
   await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
   try {
-    fs.mkdirSync(path.join(tmp, 'in', 'deep'), { recursive: true });
-    for (const f of ['in/1.JPG', 'in/deep/2.mov', 'in/notes.txt', 'in/.hidden.jpg']) fs.writeFileSync(path.join(tmp, f), f);
     const g = new Gallery();
     await assert.rejects(g.api('GET', '/albums'), /No profile is open/);
     g.source = { driveId: 'd', userId: 'u', url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, token: 't' };
-    const r = await g.upload([path.join(tmp, 'in'), path.join(tmp, 'in', 'notes.txt')], () => undefined);
-    assert.deepEqual([r.added, r.known, r.failed.map((f) => f.name)], [['1'], ['2'], ['notes.txt']]);
-    assert.ok(got.every((x) => x.auth === 'Bearer t' && /^[0-9a-f]{40}$/.test(String(x.sha))));
+    await g.api('GET', '/albums');
+    assert.deepEqual(got, [{ url: '/api/albums', auth: 'Bearer t' }]);
     for (const bad of ['/../../elsewhere', '@evil.example/', 'x']) await assert.rejects(g.api('GET', bad));
-    assert.equal(got.length, 2, 'nothing was sent for addresses outside the library');
+    assert.equal(got.length, 1, 'nothing was sent for addresses outside the library');
     assert.ok(isMedia('a.HEIC') && !isMedia('a.exe'));
-  } finally { srv.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { srv.close(); }
 });

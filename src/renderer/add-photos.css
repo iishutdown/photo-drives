@@ -1,0 +1,50 @@
+/* The "Add Photos" window (add-photos.js). */
+.tileic { width: 44px; height: 44px; flex: 0 0 44px !important; border-radius: 13px; display: grid; place-items: center; color: #fff; }
+.tileic .sym, .choice .tileic .sym { color: #fff; width: 25px; height: 25px; }
+.tileic.blue { background: #0071ec; } .tileic.green { background: #23864a; } .tileic.violet { background: #7250c9; } .tileic.grey { background: #6f6f79; }
+.addfoot { min-height: 58px; border-top: .5px solid var(--separator); margin-top: 4px; }
+.addfoot:empty { visibility: hidden; }
+.addline { display: flex; align-items: center; gap: 12px; padding: 12px 4px 0; }
+.addline > div { flex: 1; min-width: 0; }
+.addline > .sym { color: var(--green-text); }
+.typed { display: flex; align-items: flex-end; gap: 10px; }
+.typed label { flex: 1; }
+.withx { display: flex; align-items: center; gap: 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips button.on, .chips button.on:hover { background: var(--accent-fill) !important; color: #fff; }
+.twofields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.twofields input { width: 100%; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: .8125rem; margin: -4px 0; min-height: 28px; }
+.crumbs .sym { width: 13px; height: 13px; flex-basis: 13px; color: var(--label-2); }
+.crumbs b { font-weight: 600; padding: 0 8px; overflow-wrap: anywhere; }
+.crumbs button { padding: 0 8px; }
+.filebox { height: min(400px, 46vh); overflow-y: auto; margin: 0 -8px; padding: 0 8px; }
+.files { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; }
+.files + button { margin: 12px auto; display: flex; }
+.file { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 7px; border-radius: 15px; }
+.file:hover { background: var(--fill); }
+.file.on { background: color-mix(in srgb, var(--accent) 17%, transparent); }
+.file .pic { aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: var(--fill); display: grid; place-items: center; color: var(--label-2); }
+.file .pic img { width: 100%; height: 100%; object-fit: cover; display: block; min-height: 0; }
+.file .pic .sym { width: 28px; height: 28px; }
+.folderpic { width: 58px; }
+.fname { font-size: .8125rem; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file button { align-self: flex-start; margin: -4px 0 0 -8px; padding: 0 8px; min-height: 24px; }
+.tick { position: absolute; right: 13px; top: 13px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: transparent; background: rgba(0, 0, 0, .22); box-shadow: 0 0 0 2px #fff; }
+.tick .sym { width: 16px; height: 16px; stroke-width: 2.6; }
+.file.on .tick { background: var(--accent-fill); color: #fff; }
+.nums { display: flex; gap: 8px; }
+.nums > div { flex: 1; background: var(--fill); border-radius: 14px; padding: 10px 14px; font-size: .8125rem; color: var(--label-2); }
+.nums b { display: block; font-size: 1.375rem; color: var(--label); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.samples { display: flex; gap: 4px; height: 92px; border-radius: 16px; overflow: hidden; background: var(--fill); }
+.samples > div { flex: 1; min-width: 0; overflow: hidden; }
+.samples img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.opt { display: flex; align-items: center; gap: 13px; background: var(--fill); border-radius: 16px; padding: 12px 14px; }
+.opt > div:not(.tileic) { flex: 1; min-width: 0; }
+.opt .name { font-weight: 600; overflow-wrap: anywhere; }
+.opt .sub { margin-top: 2px; }
+.opt .good { color: var(--green-text); } .opt .bad { color: var(--orange-text); }
+.opt .switch { flex: 0 0 46px; }
+.addtext { max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 1180px) { .gallery #add-photos span { display: none; } }
+@media (prefers-contrast: more) { .opt, .nums > div { box-shadow: inset 0 0 0 1px var(--separator); } }

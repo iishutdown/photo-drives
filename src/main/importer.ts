@@ -29,10 +29,11 @@ export function parseUploads(v: any, dataSubdir: string): Uploads | null {
 }
 
 /** The program for `node -`, with its job in it: it goes in through stdin, so the sign-in never shows in a list of processes. */
-export function importProgram(job: Job): string {
+export const importProgram = (job: Job) => program('run', job);
+export function program(what: 'run' | 'check', job: unknown): string {
   const code = fs.readFileSync(path.join(__dirname, '../importer/run.js'), 'utf8').replace(/^\/\/# sourceMappingURL.*$/m, '');
   return `${code}
-run(${JSON.stringify(job)}, (l) => process.stdout.write(JSON.stringify(l) + '\\n'))
+${what}(${JSON.stringify(job)}, (l) => process.stdout.write(JSON.stringify(l) + '\\n'))
   .catch((e) => { process.stderr.write(String(e && e.message || e)); process.exitCode = 1; });
 `;
 }

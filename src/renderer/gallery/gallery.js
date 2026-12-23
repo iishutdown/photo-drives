@@ -1,4 +1,4 @@
-/* global pd, h, icon, lib, state, app, modal, toast, topBar, tool, avatarEl, phoneLabel, connectPhone, phoneUploads, updateUploadsButton, withBusy, Timeline, Results, Grid, Viewer, viewer, fromAsset, actions, say, menuAt, closeMenu, confirmSheet, sortAlbums, coverOf, DATE, plural, leaveViewer */
+/* global pd, h, icon, lib, state, app, modal, toast, topBar, tool, avatarEl, phoneLabel, connectPhone, addPhotos, dropPhotos, withBusy, Timeline, Results, Grid, Viewer, viewer, fromAsset, actions, say, menuAt, closeMenu, confirmSheet, sortAlbums, coverOf, DATE, plural, leaveViewer */
 'use strict';
 // The open profile: sidebar, pages, and the way between them. Immich keeps doing the work behind it.
 // A page is { page: 'photos' | 'album' | …, …what it needs }; going back returns to the one it was opened from.
@@ -60,14 +60,13 @@ function openGallery(profile, url) {
   gal.search.addEventListener('input', hint); gal.search.addEventListener('focus', hint); gal.search.addEventListener('blur', () => setTimeout(hideHints, 150));
   const bar = topBar('Profiles', goBack, tool('sidebar', 'Show or Hide the Sidebar', toggleSide, 'round flat sidebtn'), h('div', { class: 'title who-now' }, avatarEl(profile, 'mini'), h('span', {}, profile.name)),
     h('div', { class: 'spacer' }), box, h('div', { class: 'spacer' }), gal.tools,
-    h('button', { id: 'vb-uploads', class: 'glass hidden', onclick: phoneUploads }, icon('tray'), h('span', { class: 'wide' }, 'Phone Uploads')),
     h('button', { id: 'vb-phone', class: `glass phone-btn${window.phoneSharingOn ? ' on' : ''}`, title: 'Connect Your Phone', onclick: () => connectPhone(state.current) }, ...phoneLabel()),
-    h('button', { class: 'glass', title: 'Add photos and videos from this computer', onclick: addPhotos }, icon('plus'), 'Add'));
+    h('button', { id: 'add-photos', class: 'primary', title: 'Add photos and videos', onclick: addPhotos }, icon('plus'), h('span', {}, 'Add Photos')));
   gal.back = bar.querySelector('.back');
   gal.el = h('div', { class: 'gallery' }, bar, h('div', { class: 'gbody' }, gal.side, gal.main), gal.bar, gal.drop = h('div', { class: 'dropzone hidden' }, h('div', { class: 'glass' }, icon('upload'), h('span', {}, 'Drop to add to this profile'))));
   gal.el.classList.toggle('noside', localStorage.getItem('gallery-side') === '0');
   app.replaceChildren(gal.el);
-  updateUploadsButton(); drawSide(); go({ page: 'photos' });
+  drawSide(); go({ page: 'photos' });
   gal.albumsChanged();
   clearInterval(gal.timer); gal.timer = setInterval(() => { if (document.hasFocus() && !viewer && !selection.size) lookForNew(); }, 60000);
 }
@@ -308,27 +307,14 @@ function hint() {
   }, 180);
 }
 
-// ---------- adding photos ----------
-let adding = false;
-async function addPhotos() { const files = await actions.run(() => pd.call('gallery:pick')); if (files?.length) add(files); }
-async function add(paths) {
-  if (adding) return say('Photos are still being added. Wait until that is done.');
-  adding = true; const album = gal.page?.page === 'album' ? gal.page.id : null, drive = state.drive.id, who = state.current.id;
-  try {
-    const r = await pd.call('gallery:upload', paths), here = gal.open && state.drive?.id === drive && state.current?.id === who;
-    if (album && here && r.added.length + r.known.length) await lib.api('PUT', `/albums/${album}/assets`, { ids: [...r.added, ...r.known] });
-    const said = [r.added.length ? `${plural(r.added.length, 'item')} added.` : '', r.known.length ? `${r.known.length === 1 ? '1 was' : `${r.known.length} were`} already here.` : '', r.failed.length ? `${r.failed.length} could not be added: ${r.failed.slice(0, 3).map((f) => `${f.name} (${f.why})`).join(', ')}${r.failed.length > 3 ? '…' : ''}` : ''];
-    toast(said.filter(Boolean).join(' ') || 'No photos or videos found there.', r.failed.length ? 12000 : 5000);
-    if (here && r.added.length) for (const wait of [1000, 4000, 12000]) setTimeout(() => { if (gal.open && !viewer && !selection.size) gal.reload(true); }, wait); // pictures appear as Immich makes them
-  } catch (e) { toast(e.message, 8000); } finally { adding = false; }
-}
-pd.on('gallery-progress', (p) => { if (p.done < p.total) toast(`${p.kind === 'upload' ? 'Adding' : 'Saving'} ${p.done + 1} of ${p.total}: ${p.name}`, 600000); });
+// ---------- saving, and files dropped on the window (adding is in add-photos.js) ----------
+pd.on('gallery-progress', (p) => { if (p.done < p.total) toast(`Saving ${p.done + 1} of ${p.total}: ${p.name}`, 600000); });
 let dragDepth = 0;
 const isFiles = (e) => gal.open && [...(e.dataTransfer?.types || [])].includes('Files');
 document.addEventListener('dragenter', (e) => { if (isFiles(e)) { dragDepth++; gal.drop.classList.remove('hidden'); } });
 document.addEventListener('dragleave', (e) => { if (isFiles(e) && --dragDepth <= 0) { dragDepth = 0; gal.drop.classList.add('hidden'); } });
 document.addEventListener('dragover', (e) => e.preventDefault());
-document.addEventListener('drop', (e) => { e.preventDefault(); if (!isFiles(e)) return; dragDepth = 0; gal.drop.classList.add('hidden'); add([...e.dataTransfer.files].map((f) => pd.pathOf(f)).filter(Boolean)); });
+document.addEventListener('drop', (e) => { e.preventDefault(); if (!isFiles(e)) return; dragDepth = 0; gal.drop.classList.add('hidden'); dropPhotos([...e.dataTransfer.files].map((f) => pd.pathOf(f)).filter(Boolean)); });
 
 pd.on('view:left', () => { if (gal.open && gal.page?.page === 'immich') goBack(); });
 

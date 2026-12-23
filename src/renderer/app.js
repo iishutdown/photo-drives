@@ -1,4 +1,4 @@
-/* global pd, icon, driveArt, SETTINGS_SCHEMA, addDrive, removeDrive, networkLogin, disconnectDrive, connectPhone, openingProgress, trackOpening, withBusy, profileSkeleton, askBeforeOpening, phoneUploads, importLine, openForUploads, openGallery, closeGallery */
+/* global pd, icon, driveArt, SETTINGS_SCHEMA, addDrive, removeDrive, networkLogin, disconnectDrive, connectPhone, openingProgress, trackOpening, withBusy, profileSkeleton, askBeforeOpening, importLine, openForUploads, openGallery, closeGallery */
 'use strict';
 
 // ---------- tiny DOM helper (text is always set as text, never as HTML) ----------
@@ -226,7 +226,6 @@ function renderProfiles(arriving) {
       h('div', { class: 'title' }, state.drive.name),
       h('div', { class: 'spacer' }),
       tool('pencil', 'Rename Drive', renameDrive),
-      tool('tray', 'Phone Uploads', phoneUploads),
       h('button', { class: 'glass phone-btn' + (window.phoneSharingOn ? ' on' : ''), onclick: () => connectPhone(null) }, phoneLabel()),
       tool('gear', 'Settings', renderSettings)),
     h('div', { class: 'page' }, h('div', { class: 'who' },

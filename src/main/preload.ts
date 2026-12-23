@@ -11,6 +11,6 @@ contextBridge.exposeInMainWorld('pd', {
   call,
   /** where a file dropped on the window is */
   pathOf: (file: File) => webUtils.getPathForFile(file),
-  on: (channel: 'drives' | 'drive-lost' | 'view:closed' | 'phone-state' | 'engine-progress' | 'quitting' | 'imports' | 'imported' | 'upload-list' | 'viewer-theme' | 'gallery-progress' | 'view:left', fn: (...a: unknown[]) => void) =>
+  on: (channel: 'drives' | 'drive-lost' | 'view:closed' | 'phone-state' | 'engine-progress' | 'quitting' | 'imports' | 'imported' | 'upload-list' | 'viewer-theme' | 'gallery-progress' | 'adding' | 'adding-scan' | 'added' | 'automatic' | 'helper' | 'view:left', fn: (...a: unknown[]) => void) =>
     ipcRenderer.on(channel, (_e, ...a) => fn(...a)),
 });

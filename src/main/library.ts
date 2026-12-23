@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import * as crypto from 'node:crypto';
 import { DetectedDrive, DriveWatcher, MARKER, ejectVolume, mountVolume, inspectMount } from './drives';
 import { Uploads, checkFolder, describe } from './importer';
+import type { Target } from './adding';
 import { UploadList, Uploads as UploadItems } from './upload-list';
 import { DriveStack, OpenContext, STEP } from './stack';
 import { Choice } from './save';
@@ -80,6 +81,7 @@ export class Library extends EventEmitter {
         this.net.release(stack.mountpoint);
         for (const [uuid, s] of this.status) if (s.status === 'open' && !list.some((d) => d.fsUuid === uuid && d.mountpoint)) this.status.delete(uuid);
         stack.stopWatchdog();
+        void this.beforeClose(id).catch(() => undefined);
         const p: Promise<void> = stack.stop().catch(() => undefined).finally(() => this.stopping.delete(p));
         this.stopping.add(p);
         this.emit('drive-lost', id, !!this.cfg.network[stack.mountpoint]);
@@ -158,6 +160,20 @@ export class Library extends EventEmitter {
     if (d.network) this.net.use(d.fsUuid, () => stack.canReadPhotos());
   }
 
+  /** Asked before a drive is closed, and told when it is gone: whoever is adding photos to it has to stop. */
+  beforeClose: (driveId: string) => Promise<void> = async () => undefined;
+  /** Looks at the folders in adder.ts. */
+  lookAround: (driveId: string) => Promise<void> = async () => undefined;
+
+  /** A sign-in for adding photos to a profile. */
+  async signIn(driveId: string, userId: string): Promise<Target & { done: () => Promise<void> }> {
+    const stack = this.stackFor(driveId);
+    const user = (await (await this.adminApi(stack)).listUsers()).find((x) => x.id === userId && !x.deletedAt);
+    if (!user) throw new Error('The profile is gone.');
+    const a = await this.userApi(stack, user);
+    return { url: stack.api.baseUrl, token: (a as any).token, check: (c) => stack.checkCopies(c), done: async () => { await a.logout(); } };
+  }
+
   // ---------------- phone uploads (see importer.ts) ----------------
   private importing = new Set<string>(); // by drive id
   /** Shown on the drive and its profiles; only while the drive is open. */
@@ -213,6 +229,7 @@ export class Library extends EventEmitter {
   private async watchUploads(stack: DriveStack) {
     while (this.stacks.get(stack.drive.id) === stack) {
       await this.importNow(stack);
+      await this.lookAround(stack.drive.id).catch((e) => console.error('automatic folders', e));
       await new Promise((r) => setTimeout(r, IMPORT_EVERY_MS).unref());
     }
   }
@@ -387,6 +404,7 @@ export class Library extends EventEmitter {
     const d = this.watcher.current.find((x) => x.mountpoint === s.mountpoint && this.knownFor(x)?.id === driveId);
     this.net.release(s.mountpoint);
     const say = (m: string) => { if (d) this.setStatus(d.fsUuid, 'stopping', m); };
+    await this.beforeClose(driveId).catch(() => undefined);
     say('Stopping Immich…');
     try { await s.close(this.context(), this.pinsOf(driveId), say); }
     catch (e) {

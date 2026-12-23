@@ -1,6 +1,5 @@
 // The gallery (src/renderer/gallery) is part of the app's own window and shows what Immich has.
 // Immich's sign-in never reaches that window: it asks for things here, and pictures get the sign-in added on their way out.
-import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Readable } from 'node:stream';
@@ -9,8 +8,7 @@ import type { Session } from 'electron';
 
 export interface GallerySource { driveId: string; userId: string; url: string; token: string }
 export interface Wanted { id: string; name: string }
-export interface UploadResult { added: string[]; known: string[]; failed: { name: string; why: string }[] }
-export type Progress = (p: { kind: 'upload' | 'save'; done: number; total: number; name: string }) => void;
+export type Progress = (p: { kind: 'save'; done: number; total: number; name: string }) => void;
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 /** What a picture or video in the window may load, by itself, with the sign-in added. */
@@ -86,42 +84,5 @@ export class Gallery {
     }
     onProgress({ kind: 'save', done: items.length, total: items.length, name: '' });
     return items.length;
-  }
-
-  /** Every photo and video in these files and folders. */
-  collect(paths: string[]): string[] {
-    const out: string[] = [];
-    const look = (p: string, chosen: boolean) => {
-      const s = fs.lstatSync(p, { throwIfNoEntry: false });
-      if (s?.isDirectory()) for (const f of fs.readdirSync(p).sort()) { if (!f.startsWith('.')) look(path.join(p, f), false); }
-      else if (s?.isFile() && (isMedia(p) || chosen)) out.push(p); // a file picked by hand gets an answer, even if it is "not supported"
-    };
-    for (const p of paths) look(p, true);
-    return out;
-  }
-
-  /** Adds files to the library. The files themselves stay where they are. */
-  async upload(paths: string[], onProgress: Progress): Promise<UploadResult> {
-    const src = this.need();
-    const files = this.collect(paths);
-    const result: UploadResult = { added: [], known: [], failed: [] };
-    for (const [i, file] of files.entries()) {
-      const name = path.basename(file);
-      onProgress({ kind: 'upload', done: i, total: files.length, name });
-      if (!isMedia(file)) { result.failed.push({ name, why: 'not a photo or video' }); continue; }
-      try {
-        const hash = crypto.createHash('sha1');
-        await pipeline(fs.createReadStream(file), hash);
-        const s = fs.statSync(file);
-        const form = new FormData();
-        form.append('fileCreatedAt', new Date(Math.min(s.birthtimeMs || s.mtimeMs, s.mtimeMs)).toISOString());
-        form.append('fileModifiedAt', s.mtime.toISOString());
-        form.append('assetData', await fs.openAsBlob(file), name);
-        const r: any = await (await this.send(src, 'POST', '/assets', form, { 'x-immich-checksum': hash.digest('hex') })).json();
-        (r.status === 'duplicate' ? result.known : result.added).push(r.id);
-      } catch (e: any) { result.failed.push({ name, why: e.message }); }
-    }
-    onProgress({ kind: 'upload', done: files.length, total: files.length, name: '' });
-    return result;
   }
 }

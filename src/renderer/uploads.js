@@ -62,12 +62,6 @@ const uploadThumbs = new Map(); // photo id -> picture
 const uploadListeners = new Set();
 pd.on('upload-list', (id, list) => { for (const fn of uploadListeners) fn(id, list); });
 
-async function updateUploadsButton() {
-  const drive = state.drive;
-  const list = await pd.call('uploads:list', drive.id).catch(() => null);
-  document.getElementById('vb-uploads')?.classList.toggle('hidden', !list || !list.folder);
-}
-
 /** What the phone sent and how each one is doing, like the upload list of the Immich app. */
 async function phoneUploads() {
   const drive = state.drive;
@@ -151,7 +145,7 @@ function openForUploads(cards) {
   for (const d of cards) if (d.status !== 'idle') startedByItself.add(d.fsUuid); // the user was first
   if (state.screen !== 'home' || Date.now() > startWindow) return;
   for (const d of cards) {
-    if (!d.added || !d.known || !d.known.uploads || !d.mounted || d.status !== 'idle' || startedByItself.has(d.fsUuid)) continue;
+    if (!d.added || !d.known || !(d.known.uploads || d.known.watched?.some((w) => w.on)) || !d.mounted || d.status !== 'idle' || startedByItself.has(d.fsUuid)) continue;
     startedByItself.add(d.fsUuid);
     openDrive(d);
   }
