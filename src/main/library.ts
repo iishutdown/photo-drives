@@ -230,6 +230,8 @@ export class Library extends EventEmitter {
     while (this.stacks.get(stack.drive.id) === stack) {
       await this.importNow(stack);
       await this.lookAround(stack.drive.id).catch((e) => console.error('automatic folders', e));
+      // also catches what Immich finished since the last round: small pictures, faces, places
+      if (this.stacks.get(stack.drive.id) === stack && !this.closing.has(stack.drive.id)) await stack.writePhoneList();
       await new Promise((r) => setTimeout(r, IMPORT_EVERY_MS).unref());
     }
   }
@@ -256,7 +258,7 @@ export class Library extends EventEmitter {
         if (r.error) console.error('phone uploads', r.error);
         const text = describe(r, u.folder);
         this.setImportStatus(id, text);
-        if (r.moved) this.emit('imported', text);
+        if (r.moved) { this.emit('imported', text); if (open()) void stack.writePhoneList(); }
       } finally { await api.logout(); }
     } catch (e: any) {
       if (!open()) return; // closing the drive stops the import

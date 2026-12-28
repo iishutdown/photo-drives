@@ -11,6 +11,7 @@ import type { Copy } from './adding';
 import { ImportResult, QUIET_MS, Uploads, importProgram, parseUploads, program } from './importer';
 import type { Line } from '../importer/run';
 import { NetMount } from './network';
+import { LIST_FILE, LIST_SCRIPT, listSql } from './phone-list';
 import { Choice, SAVE_DIR, SAVE_FILE, SAVE_INFO, SaveInfo, decideSource, libraryPort, parseInfo } from './save';
 import { KnownDrive, PinRecord, driveDir, randomSecret } from './store';
 
@@ -356,17 +357,44 @@ export class DriveStack {
       await this.writeInfo({ ...info, pins, openBy: null });
       this.drive.sync = { saveId: info.saveId, clean: true };
       ctx.remember(this.drive);
+      await this.writePhoneList(now);
     } finally {
       await this.stop();
       if (onWindows && !this.net) await unmountLetter(this.mountpoint).catch(() => undefined);
     }
   }
 
+  /** Docker arguments that run a script with the drive's Immich data at /data. */
+  private onDrive(script: string) {
+    return ['run', '--rm', '-i', '--network', 'none', ...this.helperUser, ...this.dataMount(), '--entrypoint', 'sh', this.image, '-ec', script];
+  }
+
+  // ---------------- the list for the iPhone app (see phone-list.ts) ----------------
+  private listed: string | null = null; // the change counter of the list on the drive, null if it isn't known
+  private listing: Promise<void> = Promise.resolve();
+
+  /**
+   * Writes the list if something changed since the last one. Never fails: the photos and the saved
+   * library don't need it, so a drive opens and closes all the same.
+   */
+  writePhoneList(fingerprint?: string): Promise<void> {
+    return this.listing = this.listing.then(async () => {
+      try {
+        const now = fingerprint ?? (await this.psql(FINGERPRINT)).trim();
+        if (now === this.listed) return;
+        await dockerPipe(
+          ['compose', '-p', this.project, '-f', forDocker(this.paths.compose), '--env-file', forDocker(this.paths.env),
+            'exec', '-T', 'database', 'psql', '-U', 'immich', '-d', 'immich', '-q', '-v', 'ON_ERROR_STOP=1', '-c', listSql(crypto.randomUUID())],
+          this.onDrive(LIST_SCRIPT), 180_000);
+        this.listed = now;
+      } catch (e) { console.error(`the phone list (${LIST_FILE}) was not written`, e); }
+    });
+  }
+
   /** Writes the whole database to the drive. The old copy is only replaced once the new one is complete. */
   private async dump(): Promise<number> {
     const assets = Number((await this.psql('select count(*) from asset;')).trim());
-    const user = process.getuid ? ['--user', `${process.getuid()}:${process.getgid!()}`] : [];
-    const onDrive = (script: string) => ['run', '--rm', '-i', '--network', 'none', ...user, ...this.dataMount(), '--entrypoint', 'sh', this.image, '-ec', script];
+    const onDrive = (script: string) => this.onDrive(script);
     await dockerPipe(
       ['compose', '-p', this.project, '-f', forDocker(this.paths.compose), '--env-file', forDocker(this.paths.env),
         'exec', '-T', 'database', 'bash', '-c', 'set -o pipefail; pg_dumpall --clean --if-exists -U immich | gzip -1'],
