@@ -1,0 +1,27 @@
+# Temporary: tries 1.7.0 on real Windows, with a made-up library.
+name: Try on Windows
+on:
+  push:
+    branches: [try-1.7.0-on-windows]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env: { PHOTO_DRIVES_HOME: 'C:\pd-home' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/ci/try-windows.cjs C:\pd-try
+      - run: npx electron-builder --win nsis --x64 --publish never
+      - name: Install it and look at what was installed
+        run: |
+          $s = Get-ChildItem release\*Setup*.exe
+          Start-Process $s.FullName -ArgumentList '/S' -Wait
+          $e = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Photo Drives.exe'
+          $e.FullName; $e.VersionInfo.ProductVersion
+          if ($e.VersionInfo.ProductVersion -notlike '1.7.0*') { exit 1 }
